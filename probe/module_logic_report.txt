@@ -58,14 +58,14 @@
   [PASS] 候选摘要里没有完整 token
   [PASS] looksJwt 三段式长串 → true
   [PASS] looksJwt 两段式 → false
-  [PASS] today() 形如 yyyy-MM-dd   (2026-10-15)
+  [PASS] today() 形如 yyyy-MM-dd   (2026-10-16)
 
 [7] 线上：用模块自己的 http() 打真路径 / 假路径（凭据无效）
     假路径: HTTP 404  判定: 接口路径不存在（404）
   [PASS] 假路径 → 404   (http=404)
   [PASS] 假路径 → 判为路径不存在
     真路径: HTTP 200  code=1  判定: 凭据被服务器拒绝（token 无效或不是这个接口认的格式）
-    原文: {"code":1,"msg":"系统错误","key":"response.system.error","t":1792077448137}
+    原文: {"code":1,"msg":"系统错误","key":"response.system.error","t":1792081105472}
   [PASS] 真路径 → HTTP 200（第七轮新增的请求头没有把请求弄坏）   (http=200)
   [PASS] 真路径 → 不是 404
   [PASS] 真路径 → 无 SSL/连接异常

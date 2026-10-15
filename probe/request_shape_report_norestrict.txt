@@ -13,7 +13,7 @@
       device_id: probe-device-id-0123456789abcdef
       deviceid: probe-device-id-0123456789abcdef
       from_platform_1: 1
-      host: 127.0.0.1:57906
+      host: 127.0.0.1:64001
       language: zh
       platform: h5
       referer: https://h5-bj.ninebot.com/

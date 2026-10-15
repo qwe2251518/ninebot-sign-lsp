@@ -1,15 +1,15 @@
 九号自动签到 —— 设置界面 → ninebot-sign.conf 离线验证
 
 -- 1. 都关（默认） --
-# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=0\n
+# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=0\ndashFix=0\n
   [PASS] 第一行是 '#' 表头   (# 由「九号自动签到」设置界面生成；想手动改配置)
   [PASS] 关掉车图时写 vehicleImage=0
   [PASS] 车图关时不写 vehicleImagePath
   [PASS] 文本以换行结尾、没有 CR
-  [PASS] 没有多余空行   (lines=3)
+  [PASS] 没有多余空行   (lines=4)
 
 -- 2. 车图开（含自定义路径） --
-# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=1\nvehicleImagePath=/sdcard/Pictures/car.png\n
+# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=1\nvehicleImagePath=/sdcard/Pictures/car.png\ndashFix=0\n
   [PASS] 车图开写成 vehicleImage=1   (1)
   [PASS] 自定义图片路径写入   (/sdcard/Pictures/car.png)
   [PASS] 键名全是小写比较能命中（配置读回时按小写匹配）
@@ -19,9 +19,9 @@
   [PASS] vehicleImage=1 仍在
 
 -- 5. 值里的换行 / 首尾空格 --
-# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=1\nvehicleImagePath=/sdcard/ab.png\n
+# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=1\nvehicleImagePath=/sdcard/ab.png\ndashFix=0\n
   [PASS] 路径首尾空格被去掉、里头的换行被拍掉   (/sdcard/ab.png)
-  [PASS] 行数没有因为注入的换行变多   (lines=4)
+  [PASS] 行数没有因为注入的换行变多   (lines=5)
 
 -- 6. uiOn / uiNz 的真值判断 --
   [PASS] uiOn("1")
@@ -42,6 +42,7 @@
   [PASS] 关掉签到不影响其它键（车图仍会写）   (# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行
 signEnabled=0
 vehicleImage=0
+dashFix=0
 )
   [PASS] confOn 的真值判断认得 0/false/off
   [PASS] 老配置（没有这个键）按「开」处理   (1)
@@ -51,6 +52,16 @@ vehicleImage=0
   [PASS] 选「不管」时不写这一行（注入端就不会碰车）
   [PASS] venergy 与签到/车图互不影响
   [PASS] venergy 的三种取值都能原样落进配置
+
+-- 9b. 仪表修复 dashFix（跳过签名校验 + 自动塞仪表文件） --
+  [PASS] 开时写 dashFix=1   (1)
+  [PASS] 关时写 dashFix=0（显式写，不靠缺键）
+  [PASS] 老配置（没有这个键）＝关
+  [PASS] dashFix 不影响签到
+  [PASS] 注入端挂钩了 DynamicConfigManager 的 mCheckSign
+  [PASS] 注入端往 <车号>/code 里写 device_ui_dashboard.nb
+  [PASS] ConfProvider 的 KEYS 带上了 dashFix
+  [PASS] 版本号已升到 2.1
 
 -- 10. 设置界面不能碰 Xposed 类（2026-10-15 真机闪退的根因） --
   [PASS] SignHook.uiConfText 与 ConfText.build 结果一致（同一份逻辑）
@@ -73,6 +84,7 @@ vehicleImage=0
 signEnabled=1
 vehicleImage=1
 vehicleImageStamp=12345-1700000000
+dashFix=0
 )
   [PASS] 车图开关关掉时不写 vehicleImageStamp
   [PASS] 开关开着但没在相册选过图 → 不写这一行
@@ -81,4 +93,4 @@ vehicleImageStamp=12345-1700000000
   [PASS] 注入端车图开关走 conf()（不再只读 ninebot-sign.conf 文件）
   [PASS] 注入端从内容提供者把图取回来
   [PASS] 模块日志同时写进 logcat（adb logcat -s NinebotSign 直接看）
-== 结果：PASS=51 FAIL=0 ==
+== 结果：PASS=59 FAIL=0 ==

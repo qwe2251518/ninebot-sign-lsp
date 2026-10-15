@@ -69,7 +69,7 @@ public class SettingsActivity extends Activity {
     private static final int RED = 0xFFE64340;
 
     /** 版本号（与 AndroidManifest 的 versionName 保持一致） */
-    private static final String VER = "2.0";
+    private static final String VER = "2.1";
 
     /** 项目主页 */
     private static final String REPO = "https://github.com/qwe2251518/ninebot-sign-lsp";
@@ -77,6 +77,8 @@ public class SettingsActivity extends Activity {
     private static final String HOME = "https://www.coolapk.com/u/3345275";
 
     private Switch signOn, vehOn;
+    /** 仪表修复：跳过九号对仪表资源的签名校验，并把自定义仪表文件自动塞进九号目录 */
+    private Switch dashOn;
     /** 车控：动能回收三选一（关闭 off / 弱 weak / 标准 standard） */
     private RadioGroup energyGroup;
     private EditText vehPath;
@@ -400,6 +402,23 @@ public class SettingsActivity extends Activity {
         carC.addView(ebox);
         carC.addView(note("车控命令只在车连着蓝牙时才发得出去；日志里找「车控：动能回收」。"));
 
+        // 仪表修复（2026-10-16；酷安 feed/74301899）
+        // 新版 App 给 /files/dynamic_config_new/<车号>/code 里的资源加了签名校验，校验不过就
+        // 报 108 并重新下发「不显示时速」的仪表配置。开这个开关＝让校验直接放行，并把自定义
+        // 仪表文件自动拷进 <车号>/code/（模块就在九号进程里，写出来的文件属主天然正确）。
+        LinearLayout dashC = section(root, "仪表");
+        dashOn = mkSwitch();
+        dashOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
+                if (!loading) {
+                    save(true);
+                }
+            }
+        });
+        dashC.addView(row(Glyph.INFO, "修复仪表不显示时速",
+                "跳过九号对仪表资源的签名校验，并把自定义仪表文件自动塞进九号目录", dashOn));
+        dashC.addView(note("仪表文件放这里：" + NINEBOT_DIR + "/device_ui_dashboard.nb"));
+
         // 关于
         LinearLayout c4 = section(root, "关于");
         c4.addView(row(Glyph.INFO, "项目主页", REPO, null));
@@ -474,6 +493,10 @@ public class SettingsActivity extends Activity {
         signOn.setChecked(!"0".equals(p.getString("signEnabled", "1")));
         vehOn.setChecked("1".equals(p.getString("vehicleImage", "0")));
         vehPath.setText(p.getString("vehicleImagePath", "vehicle.png"));
+        // 仪表修复（默认关）
+        if (dashOn != null) {
+            dashOn.setChecked("1".equals(p.getString("dashFix", "0")));
+        }
         // 动能回收：把存的那档勾回来（默认「不管」）
         String ev = p.getString("venergy", "");
         for (int i = 0; i < energyGroup.getChildCount(); i++) {
@@ -577,6 +600,8 @@ public class SettingsActivity extends Activity {
             // 选「不管」时也写空值：把上次存的档清掉，免得注入端还按旧档下发
             m.put("venergy", "");
         }
+        // 仪表修复开关
+        m.put("dashFix", dashOn != null && dashOn.isChecked() ? "1" : "0");
         return m;
     }
 

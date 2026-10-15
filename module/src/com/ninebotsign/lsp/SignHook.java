@@ -142,6 +142,8 @@ public class SignHook implements IXposedHookLoadPackage {
         hookImageDiag(lp);
         hookVehicleCmds(lp);
         hookConfigDump(lp);
+        hookDashboardSign(lp);
+        startDashboardWatch();
 
         // ---- deviceId / uid ----
         hook(lp, "cn.ninebot.commonlibs.nbnet.BodyParametersProvider", "setDeviceId",
@@ -1640,7 +1642,7 @@ public class SignHook implements IXposedHookLoadPackage {
                 return null;
             }
             String[] keys = {"signEnabled", "vehicleImage", "vehicleImagePath",
-                    "venergy"};
+                    "venergy", "dashFix"};
             Map<String, String> m = new java.util.LinkedHashMap<String, String>();
             for (int i = 0; i < keys.length; i++) {
                 String v = p.getString(keys[i], "");
@@ -2662,6 +2664,264 @@ public class SignHook implements IXposedHookLoadPackage {
         t.setDaemon(true);
         t.start();
         log("车控：应急发送通道已启动（vcmd=命令名:字节,字节 / venergy=0关|1弱|2标准）");
+    }
+
+    // =========================================================================
+    // 仪表修复（2026-10-16 加，来源＝酷安帖 feed/74301899）
+    //
+    // 现象：新版九号出行对 /files/dynamic_config_new/<车号>/code/ 下的资源做**签名校验**
+    // （.nb 旁边那个 .sign 是 RSA 签名），校验不过就上报 check_sign_failed（错误码 108）
+    // 并从服务器重新下发「不显示时速」的那份仪表配置 —— 于是部分车型时速就没了。
+    //
+    // 帖主给的两步：① 把 DynamicConfigManager 的实例字段 mCheckSign（默认 true）改成 false，
+    // 校验直接向加载器返回 true，进解密阶段；② 把解密出来的明文 JSON 改名成 .nb 丢进
+    // <车号>/code/ 目录（原文：文件所有者必须是九号出行自己，否则 Permission denied 会白屏）。
+    //
+    // 本模块跑在九号进程内、就是九号自己的身份，所以写文件天然不会有属主问题。
+    //   · 字段位置：classes20.dex 里 Lcn/ninebot/library/bluetooth/dynamic/DynamicConfigManager;
+    //     的私有实例字段 mCheckSign（Z），该类还有 getMCheckSign / setMCheckSign / checkSign /
+    //     isCheckSignPass 这些方法（R8 没改名），所以这里同时挂 4 处，哪条都兜得住。
+    //   · 写文件：<app files>/dynamic_config_new/<车号>/code/device_ui_dashboard.nb（明文）。
+    // =========================================================================
+    static final String DCM = "cn.ninebot.library.bluetooth.dynamic.DynamicConfigManager";
+    /** 仪表资源的文件名（九号自己的命名，别改） */
+    static final String DASH_NB = "device_ui_dashboard.nb";
+    /** 自定义仪表文件的候选位置，按顺序取第一个存在的；第一个最方便（MT 管理器就能放） */
+    static final String[] DASH_PICK_PATHS = {
+            "/sdcard/Android/data/cn.ninebot.ninebot/files/" + DASH_NB,
+            "/sdcard/ninebot/" + DASH_NB,
+            "/storage/emulated/0/ninebot/" + DASH_NB,
+    };
+    static volatile boolean dashHookDone = false;
+    static volatile boolean dashWatchStarted = false;
+    /** 上次写进去的文件长度 + 修改时间，用来判断源文件有没有换 */
+    static volatile long dashAppliedLen = -1L;
+    static volatile long dashAppliedAt = -1L;
+
+    /** 界面上的「仪表修复」开关 */
+    static boolean dashFixOn() {
+        try {
+            String v = conf().get("dashFix");
+            return v != null && ConfText.on(v);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 把一个实例的 mCheckSign 摁成 false（失败就算了，另有 getMCheckSign 那条兜底） */
+    static void killCheckSign(Object obj) {
+        try {
+            if (obj != null) {
+                XposedHelpers.setBooleanField(obj, "mCheckSign", false);
+            }
+        } catch (Throwable t) {
+        }
+    }
+
+    private void hookDashboardSign(final XC_LoadPackage.LoadPackageParam lp) {
+        try {
+            final Class<?> c = XposedHelpers.findClass(DCM, lp.classLoader);
+            // 1) 造出来就先把开关关掉
+            XposedBridge.hookAllConstructors(c, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    if (dashFixOn()) {
+                        killCheckSign(p.thisObject);
+                    }
+                }
+            });
+            // 2) 谁想再打开都不行
+            XposedBridge.hookAllMethods(c, "setMCheckSign", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (!dashFixOn()) {
+                        return;
+                    }
+                    killCheckSign(p.thisObject);
+                    p.setResult(null);
+                }
+            });
+            // 3) 读到的永远是 false
+            XposedBridge.hookAllMethods(c, "getMCheckSign", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    if (dashFixOn()) {
+                        p.setResult(Boolean.FALSE);
+                    }
+                }
+            });
+            // 4) 校验入口：返回 boolean 的直接给 true（帖子里说的「直接向加载器返回 true」）
+            String[] names = {"checkSign", "isCheckSignPass"};
+            for (int i = 0; i < names.length; i++) {
+                XposedBridge.hookAllMethods(c, names[i], new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        if (!dashFixOn()) {
+                            return;
+                        }
+                        killCheckSign(p.thisObject);
+                        if (p.method instanceof java.lang.reflect.Method
+                                && ((java.lang.reflect.Method) p.method).getReturnType() == boolean.class) {
+                            p.setResult(Boolean.TRUE);
+                        }
+                    }
+                });
+            }
+            dashHookDone = true;
+            log("仪表修复：已挂钩 " + DCM + "（mCheckSign / getMCheckSign / checkSign）");
+        } catch (Throwable t) {
+            log("仪表修复：挂钩失败 " + t);
+        }
+    }
+
+    /** <app files>/dynamic_config_new/<车号>/code 目录（有车连过才会有） */
+    static List<File> dashCodeDirs() {
+        ArrayList<File> out = new ArrayList<File>();
+        try {
+            Context c = appCtx;
+            if (c == null) {
+                return out;
+            }
+            File[] kids = new File(c.getFilesDir(), "dynamic_config_new").listFiles();
+            if (kids != null) {
+                for (int i = 0; i < kids.length; i++) {
+                    File code = new File(kids[i], "code");
+                    if (code.isDirectory()) {
+                        out.add(code);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+        }
+        return out;
+    }
+
+    /** 自定义仪表文件在哪：先看九号私有目录（root/MT 放的），再看手机上的几个公共路径 */
+    static File dashSource() {
+        try {
+            Context c = appCtx;
+            if (c != null) {
+                File f = new File(c.getFilesDir(), DASH_NB);
+                if (f.isFile() && f.length() > 100) {
+                    return f;
+                }
+                f = new File(c.getFilesDir(), "ninebot-dashboard.nb");
+                if (f.isFile() && f.length() > 100) {
+                    return f;
+                }
+            }
+        } catch (Throwable t) {
+        }
+        for (int i = 0; i < DASH_PICK_PATHS.length; i++) {
+            try {
+                File f = new File(DASH_PICK_PATHS[i]);
+                if (f.isFile() && f.length() > 100) {
+                    return f;
+                }
+            } catch (Throwable t) {
+            }
+        }
+        return null;
+    }
+
+    static byte[] readAll(File f) throws Exception {
+        FileInputStream in = new FileInputStream(f);
+        try {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bo.write(buf, 0, n);
+            }
+            return bo.toByteArray();
+        } finally {
+            try {
+                in.close();
+            } catch (Throwable t) {
+            }
+        }
+    }
+
+    /** 把自定义仪表文件写进 <车号>/code/device_ui_dashboard.nb（明文，靠 mCheckSign=false 放行） */
+    static boolean deployDashboard(String why) {
+        File src = dashSource();
+        if (src == null) {
+            log("仪表修复：没找到自定义仪表文件（放到 " + DASH_PICK_PATHS[0] + " 就行）");
+            return false;
+        }
+        try {
+            byte[] data = readAll(src);
+            List<File> dirs = dashCodeDirs();
+            if (dirs.isEmpty()) {
+                log("仪表修复：还没有 dynamic_config_new/<车号>/code 目录（车没连过蓝牙？）");
+                return false;
+            }
+            int n = 0;
+            for (int i = 0; i < dirs.size(); i++) {
+                File dst = new File(dirs.get(i), DASH_NB);
+                if (dst.isFile() && dst.length() == data.length) {
+                    continue;
+                }
+                FileOutputStream o = new FileOutputStream(dst);
+                try {
+                    o.write(data);
+                    o.flush();
+                } finally {
+                    try {
+                        o.close();
+                    } catch (Throwable t) {
+                    }
+                }
+                n++;
+                log("仪表修复：" + why + " → 已写入 " + dst.getAbsolutePath()
+                        + "（" + data.length + " 字节）");
+            }
+            dashAppliedLen = data.length;
+            dashAppliedAt = System.currentTimeMillis();
+            if (n == 0) {
+                log("仪表修复：" + why + " → 目录里已经是这份文件了，不重复写");
+            }
+            return true;
+        } catch (Throwable t) {
+            log("仪表修复：写失败 " + t);
+            return false;
+        }
+    }
+
+    /** 开关一打开就写一次；之后源文件换了（长度/时间变了）再写 */
+    static void startDashboardWatch() {
+        if (dashWatchStarted) {
+            return;
+        }
+        dashWatchStarted = true;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean last = false;
+                while (true) {
+                    try {
+                        Thread.sleep(2000);
+                        boolean on = dashFixOn();
+                        if (on && !last) {
+                            last = true;
+                            log("仪表修复：开关已打开（跳过签名校验）");
+                            deployDashboard("开关打开");
+                        } else if (!on && last) {
+                            last = false;
+                            log("仪表修复：开关已关闭");
+                        } else if (on) {
+                            File src = dashSource();
+                            if (src != null && src.length() != dashAppliedLen) {
+                                deployDashboard("源文件变了");
+                            }
+                        }
+                    } catch (Throwable t2) {
+                    }
+                }
+            }
+        }, "NinebotSign-dash");
+        t.setDaemon(true);
+        t.start();
     }
 
     // =========================================================================

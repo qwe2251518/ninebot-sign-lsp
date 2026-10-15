@@ -48,6 +48,9 @@ public final class ConfText {
         if (en.length() > 0) {
             sb.append("venergy=").append(en).append('\n');
         }
+        // 仪表修复：打开后注入端让 DynamicConfigManager 的 mCheckSign 一直为 false
+        // （跳过仪表资源的签名校验），并把自定义仪表文件拷进 <车号>/code/。0/1 都写。
+        sb.append("dashFix=").append(on(m.get("dashFix")) ? "1" : "0").append('\n');
         return sb.toString();
     }
 

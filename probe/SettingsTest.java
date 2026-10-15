@@ -137,7 +137,7 @@ public class SettingsTest {
         check("关掉车图时写 vehicleImage=0", parse(t1).get("vehicleimage").equals("0"), null);
         check("车图关时不写 vehicleImagePath", !t1.contains("vehicleImagePath"), null);
         check("文本以换行结尾、没有 CR", t1.endsWith("\n") && !t1.contains("\r"), null);
-        check("没有多余空行", countLines(t1) == 3, "lines=" + countLines(t1));
+        check("没有多余空行", countLines(t1) == 4, "lines=" + countLines(t1));
 
         // ------------------------------------------------------------------
         say("");
@@ -172,7 +172,7 @@ public class SettingsTest {
         Map<String, String> p5 = parse(t5);
         check("路径首尾空格被去掉、里头的换行被拍掉",
                 "/sdcard/ab.png".equals(p5.get("vehicleimagepath")), p5.get("vehicleimagepath"));
-        check("行数没有因为注入的换行变多", countLines(t5) == 4, "lines=" + countLines(t5));
+        check("行数没有因为注入的换行变多", countLines(t5) == 5, "lines=" + countLines(t5));
 
         // ------------------------------------------------------------------
         say("");
@@ -240,6 +240,36 @@ public class SettingsTest {
         check("venergy 的三种取值都能原样落进配置",
                 "weak".equals(parse(SignHook.uiConfText(me3)).get("venergy"))
                         && "standard".equals(parse(SignHook.uiConfText(me4)).get("venergy")), null);
+
+        say("");
+        say("-- 9b. 仪表修复 dashFix（跳过签名校验 + 自动塞仪表文件） --");
+        Map<String, String> md1 = conf();
+        md1.put("dashFix", "1");
+        check("开时写 dashFix=1", "1".equals(parse(SignHook.uiConfText(md1)).get("dashfix")),
+                parse(SignHook.uiConfText(md1)).get("dashfix"));
+        Map<String, String> md2 = conf();
+        md2.put("dashFix", "0");
+        check("关时写 dashFix=0（显式写，不靠缺键）",
+                "0".equals(parse(SignHook.uiConfText(md2)).get("dashfix")), null);
+        Map<String, String> md3 = conf();
+        md3.remove("dashFix");
+        check("老配置（没有这个键）＝关", "0".equals(parse(SignHook.uiConfText(md3)).get("dashfix")), null);
+        check("dashFix 不影响签到",
+                SignHook.uiConfText(md1).indexOf("signEnabled=") >= 0, null);
+        String hookSrc = slurp("module/src/com/ninebotsign/lsp/SignHook.java");
+        check("注入端挂钩了 DynamicConfigManager 的 mCheckSign",
+                hookSrc != null && hookSrc.contains("mCheckSign")
+                        && hookSrc.contains("cn.ninebot.library.bluetooth.dynamic.DynamicConfigManager"),
+                null);
+        check("注入端往 <车号>/code 里写 device_ui_dashboard.nb",
+                hookSrc != null && hookSrc.contains("device_ui_dashboard.nb")
+                        && hookSrc.contains("dynamic_config_new"), null);
+        String cpSrcDash = slurp("module/src/com/ninebotsign/lsp/ConfProvider.java");
+        check("ConfProvider 的 KEYS 带上了 dashFix",
+                cpSrcDash != null && cpSrcDash.contains("\"dashFix\""), null);
+        String mfSrc = slurp("module/AndroidManifest.xml");
+        check("版本号已升到 2.1",
+                mfSrc != null && mfSrc.contains("versionName=\"2.1\""), null);
         say("");
         say("-- 10. 设置界面不能碰 Xposed 类（2026-10-15 真机闪退的根因） --");
         Map<String, String> m13 = conf();

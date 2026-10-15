@@ -32,7 +32,7 @@ public class ConfProvider extends ContentProvider {
     public static final String VEHICLE_SEGMENT = "vehicle";
 
     private static final String[] KEYS = {
-            "vehicleImage", "vehicleImagePath", "vehicleImageStamp", "venergy"};
+            "vehicleImage", "vehicleImagePath", "vehicleImageStamp", "venergy", "dashFix"};
 
     public boolean onCreate() {
         return true;
