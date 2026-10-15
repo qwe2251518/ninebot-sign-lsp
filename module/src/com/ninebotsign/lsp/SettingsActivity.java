@@ -122,6 +122,8 @@ public class SettingsActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setBackground(round(CARD, 18));
+        // 底部留一点白：卡片最后一项若是按钮（按钮自身没有下外边距），卡片会被切得贴着按钮
+        c.setPadding(0, 0, 0, dp(10));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         p.leftMargin = dp(16);
@@ -417,12 +419,11 @@ public class SettingsActivity extends Activity {
         });
         dashC.addView(row(Glyph.INFO, "修复仪表不显示时速",
                 "跳过九号对仪表资源的签名校验，并把自定义仪表文件自动塞进九号目录", dashOn));
-        dashC.addView(note("仪表文件放这里：" + NINEBOT_DIR + "/device_ui_dashboard.nb"));
         dashC.addView(divider());
         // 「打开仪表盘」（2026-10-16 用户：「加一个按钮进软件就行了」）
         // 仪表页 Activity 没导出（adb am start 报 SecurityException），只有九号进程自己起得来，
-        // 所以这个按钮不直接跳转，而是把 openDash=1 写进 conf，注入进程轮询到就拉起页面；
-        // 注入端用掉之后会把那行复位成 0（见 SignHook.clearOpenDash）。
+        // 所以按钮不直接跳转：往模块 prefs 写一个「当前时间戳」请求（openDash），界面整份重写
+        // conf 时经 ConfProvider 把它带出去，注入进程轮询到时间戳新鲜就打开页面并复位。
         TextView dashOpen = mkButton("打开仪表盘（在手机上）", TINT, ACCENT, true);
         dashOpen.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -430,8 +431,6 @@ public class SettingsActivity extends Activity {
             }
         });
         dashC.addView(dashOpen);
-        dashC.addView(note("点一下＝通知九号进程打开仪表盘页面（九号没在前台会先被拉起来）；"
-                + "请求 60 秒内有效、用完就作废，不会每次开 App 都跳。"));
 
         // 关于
         LinearLayout c4 = section(root, "关于");

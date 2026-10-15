@@ -41,9 +41,10 @@
 - **修复仪表不显示时速（仪表）**：默认关。新版九号出行给动态配置里 `code/` 下的仪表资源加了
   **签名校验**，校验不过就报 108、并重新下发「不显示时速」的默认仪表。打开这个开关后：
   ① 把 `DynamicConfigManager` 的签名校验开关 `mCheckSign` 摁成 false（`getMCheckSign`/`checkSign` 一起兜底）；
-  ② 每 3 秒看一眼，把你放的 `device_ui_dashboard.nb`（**已解密的明文**）拷进
+  ② 每 2 秒看一眼，把你放的 `device_ui_dashboard.nb`（**已解密的明文**）拷进
   `<九号私有目录>/dynamic_config_new/<车号>/code/`——文件由模块在九号进程里写出来，属主天然正确。
-  仪表文件放这里：`/sdcard/Android/data/cn.ninebot.ninebot/files/device_ui_dashboard.nb`
+  文件放这里（界面上不再提这行，路径记在这份文档里）：
+  `/sdcard/Android/data/cn.ninebot.ninebot/files/device_ui_dashboard.nb`
   （或 `/sdcard/ninebot/device_ui_dashboard.nb`）。日志里搜「仪表修复」。
 - **打开仪表盘（在手机上）**：仪表盘那个页面在九号里**没有导出**，用 adb / 桌面快捷方式都起不来
   （`am start` 会被 `SecurityException: not exported` 顶回来），只能由九号进程自己 `startActivity`。
