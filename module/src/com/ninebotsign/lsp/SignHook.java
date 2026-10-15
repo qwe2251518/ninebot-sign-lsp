@@ -2769,6 +2769,54 @@ public class SignHook implements IXposedHookLoadPackage {
             }
             dashHookDone = true;
             log("仪表修复：已挂钩 " + DCM + "（mCheckSign / getMCheckSign / checkSign）");
+
+            // 5) 真正干活的校验实现（2026-10-16 静态分析结论：loadConfig 里是直接 iget-boolean
+            //    读字段，只 hook getMCheckSign 会漏；最稳的是把校验函数本身拦掉）。
+            //    cn.ninebot.device.dynamic.ConfigInterfaceImpl#checkSign(String,String)Z
+            //    = 读 .sign + RSA 公钥验签，返回 true 就等于「校验通过」。
+            try {
+                Class<?> ci = XposedHelpers.findClass(
+                        "cn.ninebot.device.dynamic.ConfigInterfaceImpl", lp.classLoader);
+                XposedBridge.hookAllMethods(ci, "checkSign", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        if (!dashFixOn()) {
+                            return;
+                        }
+                        if (p.method instanceof java.lang.reflect.Method
+                                && ((java.lang.reflect.Method) p.method).getReturnType() == boolean.class) {
+                            p.setResult(Boolean.TRUE);
+                        }
+                    }
+                });
+                log("仪表修复：已挂钩 ConfigInterfaceImpl#checkSign（验签直接放行）");
+            } catch (Throwable t) {
+                log("仪表修复：ConfigInterfaceImpl#checkSign 挂钩失败（不影响其它几处）：" + t);
+            }
+            // 6) 兜底：RSA 验签工具本身（别处若直接调它验仪表文件，也一并放行）
+            try {
+                Class<?> eu = XposedHelpers.findClass(
+                        "cn.ninebot.tools.util.EncryptionUtils", lp.classLoader);
+                XposedBridge.hookAllMethods(eu, "rsaCheckSign", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        if (dashFixOn()) {
+                            p.setResult(Boolean.TRUE);
+                        }
+                    }
+                });
+                XposedBridge.hookAllMethods(eu, "rsaCheckSign$default", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        if (dashFixOn()) {
+                            p.setResult(Boolean.TRUE);
+                        }
+                    }
+                });
+                log("仪表修复：已挂钩 EncryptionUtils#rsaCheckSign（兜底）");
+            } catch (Throwable t) {
+                log("仪表修复：EncryptionUtils 没找到（不影响）：" + t);
+            }
         } catch (Throwable t) {
             log("仪表修复：挂钩失败 " + t);
         }
