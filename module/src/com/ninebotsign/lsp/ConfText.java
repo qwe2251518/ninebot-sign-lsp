@@ -51,6 +51,14 @@ public final class ConfText {
         // 仪表修复：打开后注入端让 DynamicConfigManager 的 mCheckSign 一直为 false
         // （跳过仪表资源的签名校验），并把自定义仪表文件拷进 <车号>/code/。0/1 都写。
         sb.append("dashFix=").append(on(m.get("dashFix")) ? "1" : "0").append('\n');
+        // 「打开仪表盘」的一次性请求：值是当时的时间戳（毫秒）。带在 conf 里的唯一原因是，
+        // 设置界面每次保存都整份重写这个文件（onResume 也会推一次），不带上就会把请求抹掉
+        // ——真机 2026-10-16 01:01 量到：点完按钮两秒后 openDash=1 就没了，九号起来时读不到。
+        // 注入端只认 60 秒内的值，所以留一行过期的死值也不会「每次开 App 都跳」。
+        String od = nz(m.get("openDash"));
+        if (od.length() > 0) {
+            sb.append("openDash=").append(od).append('\n');
+        }
         return sb.toString();
     }
 

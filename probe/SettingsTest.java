@@ -267,9 +267,40 @@ public class SettingsTest {
         String cpSrcDash = slurp("module/src/com/ninebotsign/lsp/ConfProvider.java");
         check("ConfProvider 的 KEYS 带上了 dashFix",
                 cpSrcDash != null && cpSrcDash.contains("\"dashFix\""), null);
+        check("ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）",
+                cpSrcDash != null && cpSrcDash.contains("\"openDash\""), null);
         String mfSrc = slurp("module/AndroidManifest.xml");
         check("版本号已升到 2.1",
                 mfSrc != null && mfSrc.contains("versionName=\"2.1\""), null);
+        say("");
+        say("-- 9c. 「打开仪表盘」按钮：写 openDash=1 → 注入端拉起并复位 --");
+        String setSrc = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");
+        check("设置界面有「打开仪表盘」按钮",
+                setSrc != null && setSrc.contains("打开仪表盘（在手机上）"), null);
+        check("按钮走 openDashboardOnce（请求带时间戳写进模块 SharedPreferences，不写 conf 文件）",
+                setSrc != null && setSrc.contains("openDashboardOnce()")
+                        && setSrc.contains(".putString(\"openDash\"")
+                        && setSrc.contains("System.currentTimeMillis()"), null);
+        String setCode = setSrc == null ? null : noComments(setSrc);
+        check("按钮不直接 startActivity 仪表页（它没导出，别的应用起不来）",
+                setCode != null && setCode.indexOf("DashboardActivity") < 0, null);
+        check("注入端用掉 openDash 后复位成 0",
+                hookSrc != null && hookSrc.contains("clearOpenDash()")
+                        && hookSrc.contains("\"openDash=0\""), null);
+        check("按钮顺带把九号拉到前台（九号在后台时后台启动 Activity 会被系统拦）",
+                setSrc != null && setSrc.contains("launchNinebot")
+                        && setSrc.contains("getLaunchIntentForPackage"), null);
+        check("注入端认 60 秒内的界面请求（时间戳），过期的请求装看不见",
+                hookSrc != null && hookSrc.contains("freshOpenDash(od)")
+                        && hookSrc.contains("age < 60000L"), null);
+        check("闩锁记的是用掉的时间戳（同一个请求只进一次，再点一次按钮还能再进）",
+                hookSrc != null && hookSrc.contains("newReq") && hookSrc.contains("!od.equals(lastReq)"), null);
+        check("没有请求时不写 openDash 行（不会凭空多出来）",
+                !ConfText.build(conf()).contains("openDash"), null);
+        Map<String, String> mOd = conf();
+        mOd.put("openDash", "1700000000000");
+        check("界面整份重写 conf 时会原样带上「打开仪表盘」请求（否则两点后就被抹掉）",
+                ConfText.build(mOd).contains("openDash=1700000000000"), null);
         say("");
         say("-- 10. 设置界面不能碰 Xposed 类（2026-10-15 真机闪退的根因） --");
         Map<String, String> m13 = conf();

@@ -418,6 +418,20 @@ public class SettingsActivity extends Activity {
         dashC.addView(row(Glyph.INFO, "修复仪表不显示时速",
                 "跳过九号对仪表资源的签名校验，并把自定义仪表文件自动塞进九号目录", dashOn));
         dashC.addView(note("仪表文件放这里：" + NINEBOT_DIR + "/device_ui_dashboard.nb"));
+        dashC.addView(divider());
+        // 「打开仪表盘」（2026-10-16 用户：「加一个按钮进软件就行了」）
+        // 仪表页 Activity 没导出（adb am start 报 SecurityException），只有九号进程自己起得来，
+        // 所以这个按钮不直接跳转，而是把 openDash=1 写进 conf，注入进程轮询到就拉起页面；
+        // 注入端用掉之后会把那行复位成 0（见 SignHook.clearOpenDash）。
+        TextView dashOpen = mkButton("打开仪表盘（在手机上）", TINT, ACCENT, true);
+        dashOpen.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                openDashboardOnce();
+            }
+        });
+        dashC.addView(dashOpen);
+        dashC.addView(note("点一下＝通知九号进程打开仪表盘页面（九号没在前台会先被拉起来）；"
+                + "请求 60 秒内有效、用完就作废，不会每次开 App 都跳。"));
 
         // 关于
         LinearLayout c4 = section(root, "关于");
@@ -602,7 +616,70 @@ public class SettingsActivity extends Activity {
         }
         // 仪表修复开关
         m.put("dashFix", dashOn != null && dashOn.isChecked() ? "1" : "0");
+        // 「打开仪表盘」的一次性请求：带着它一起保存，界面每次整份重写时才不会把它抹掉。
+        // 只带 60 秒内的（注入端也只认 60 秒内的），过期的顺手清掉，免得文件里留一行死值。
+        String req = sp().getString("openDash", "");
+        if (req != null && req.length() > 0) {
+            boolean fresh = false;
+            try {
+                long age = System.currentTimeMillis() - Long.parseLong(req);
+                fresh = age >= 0L && age < 60000L;
+            } catch (Throwable t) {
+                fresh = false;
+            }
+            if (fresh) {
+                m.put("openDash", req);
+            } else {
+                sp().edit().remove("openDash").commit();
+            }
+        }
         return m;
+    }
+
+    /**
+     * 「打开仪表盘」按钮：把当前配置 + `openDash=1` 写进 conf。
+     *
+     * <p>为什么不在这儿直接 startActivity：仪表页（cn.ninebot.device.dynamic.sub.DashboardActivity）
+     * 没导出，别的应用 start 会被 AMS 拒（SecurityException not exported from uid），而且它还要
+     * device_tag / device_server_id 两个 extra 才不自杀 —— 这些只有九号进程里拿得到。
+     * 所以走 conf：注入进程每 2 秒复查一次，见到 openDash=1 就在九号进程内 startActivity，
+     * 用掉之后把那一行复位成 0。
+     */
+    private void openDashboardOnce() {
+        // 请求就是当时的时间戳，存两处：
+        //  - 模块共享配置（currentMap/ConfText 会带上它，界面整份重写 conf 也抹不掉）
+        //  - ninebot-sign.conf（注入进程真机上读文件最稳；带时间戳就不会「每次开 App 都跳」）
+        try {
+            sp().edit().putString("openDash", String.valueOf(System.currentTimeMillis())).commit();
+        } catch (Throwable t) {
+            Log.w("NinebotSign", "写「打开仪表盘」请求失败: " + t);
+        }
+        save(true);
+        launchNinebot();
+        toast("已发送：正在把九号拉到前台，几秒内自动打开仪表盘");
+    }
+
+    /**
+     * 把九号拉到前台。
+     *
+     * <p>九号在后台时，注入进程虽然能发 Intent，但 Android 10+ 的后台启动限制会让仪表页起不到前台；
+     * 本应用此刻在前台，拉起九号的桌面 Activity 不算后台启动，九号上来之后再由注入进程开仪表页。
+     */
+    private void launchNinebot() {
+        try {
+            Intent it = getPackageManager().getLaunchIntentForPackage("cn.ninebot.ninebot");
+            if (it == null) {
+                // 没有声明 <queries> 时这里才会走到：直接指名九号的桌面 Activity 再试一次
+                // （桌面入口是 .mainshell.SplashActivity，不是 MainActivity）
+                it = new Intent(Intent.ACTION_MAIN);
+                it.setClassName("cn.ninebot.ninebot", "cn.ninebot.ninebot.mainshell.SplashActivity");
+            }
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(it);
+            Log.i("NinebotSign", "已把九号拉到前台: " + it.getComponent());
+        } catch (Throwable t) {
+            Log.w("NinebotSign", "拉起九号失败: " + t);
+        }
     }
 
     /** 后台把配置推一次（直写 → 不行就 root），别卡界面 */

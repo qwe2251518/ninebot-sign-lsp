@@ -45,9 +45,18 @@
   `<九号私有目录>/dynamic_config_new/<车号>/code/`——文件由模块在九号进程里写出来，属主天然正确。
   仪表文件放这里：`/sdcard/Android/data/cn.ninebot.ninebot/files/device_ui_dashboard.nb`
   （或 `/sdcard/ninebot/device_ui_dashboard.nb`）。日志里搜「仪表修复」。
+- **打开仪表盘（在手机上）**：仪表盘那个页面在九号里**没有导出**，用 adb / 桌面快捷方式都起不来
+  （`am start` 会被 `SecurityException: not exported` 顶回来），只能由九号进程自己 `startActivity`。
+  这个按钮就是干这个的：点一下 → 模块写一个带时间戳的请求 → 顺带把九号拉到前台 → 九号进程
+  2 秒内看到请求就自己打开仪表盘并带上那三个必须的 extra（`device_server_id` / `device_tag` /
+  `config_name=device_ui_dashboard`，少一个页面立刻自己 `finish()`）。
+  请求 60 秒内有效、用过就作废，所以不会变成「每次开九号都跳仪表盘」。
+  想让九号**不用**被拉到前台也行：手改 `ninebot-sign.conf` 加一行 `openDash=1`，注入进程
+  每 2 秒复查一次配置，看到就把仪表页拉起来（然后把那行改回 0）。
 - **项目主页**：界面底部有按钮，直接打开本项目的 GitHub 页
 
 界面里**没有「保存」按钮**：开关一拨就存、单选框一选就存、路径框失焦就存。
+「打开仪表盘」是个例外，它是一次性请求，不跟着保存走。
 换图和签到要**强制停止九号出行再打开**才生效；动能回收不用强停——注入进程每 1.5 秒复查一次配置。
 配置存在模块自己那里，注入进程按两条通道读：内容提供者（主通道）+ `ninebot-sign.conf`（手改文件时用；
 Android 11+ 上这个文件常常写不进去，那就以内容提供者为准）。

@@ -61,7 +61,19 @@ dashFix=0
   [PASS] 注入端挂钩了 DynamicConfigManager 的 mCheckSign
   [PASS] 注入端往 <车号>/code 里写 device_ui_dashboard.nb
   [PASS] ConfProvider 的 KEYS 带上了 dashFix
+  [PASS] ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）
   [PASS] 版本号已升到 2.1
+
+-- 9c. 「打开仪表盘」按钮：写 openDash=1 → 注入端拉起并复位 --
+  [PASS] 设置界面有「打开仪表盘」按钮
+  [PASS] 按钮走 openDashboardOnce（请求带时间戳写进模块 SharedPreferences，不写 conf 文件）
+  [PASS] 按钮不直接 startActivity 仪表页（它没导出，别的应用起不来）
+  [PASS] 注入端用掉 openDash 后复位成 0
+  [PASS] 按钮顺带把九号拉到前台（九号在后台时后台启动 Activity 会被系统拦）
+  [PASS] 注入端认 60 秒内的界面请求（时间戳），过期的请求装看不见
+  [PASS] 闩锁记的是用掉的时间戳（同一个请求只进一次，再点一次按钮还能再进）
+  [PASS] 没有请求时不写 openDash 行（不会凭空多出来）
+  [PASS] 界面整份重写 conf 时会原样带上「打开仪表盘」请求（否则两点后就被抹掉）
 
 -- 10. 设置界面不能碰 Xposed 类（2026-10-15 真机闪退的根因） --
   [PASS] SignHook.uiConfText 与 ConfText.build 结果一致（同一份逻辑）
@@ -93,4 +105,4 @@ dashFix=0
   [PASS] 注入端车图开关走 conf()（不再只读 ninebot-sign.conf 文件）
   [PASS] 注入端从内容提供者把图取回来
   [PASS] 模块日志同时写进 logcat（adb logcat -s NinebotSign 直接看）
-== 结果：PASS=59 FAIL=0 ==
+== 结果：PASS=69 FAIL=0 ==

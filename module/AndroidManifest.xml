@@ -17,6 +17,13 @@
          两条一断，九号进程里的开关就永远是「关」，用户看到的就是「开了没效果」。 -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
+    <!-- Android 11+ 的包可见性：不声明的话 getLaunchIntentForPackage("cn.ninebot.ninebot")
+         一律返回 null，「打开仪表盘」按钮就拉不起九号
+         （真机实测日志：设置界面：拉起九号失败：没找到桌面入口）。 -->
+    <queries>
+        <package android:name="cn.ninebot.ninebot" />
+    </queries>
+
     <application
         android:label="九号自动签到"
         android:icon="@mipmap/ic_launcher"

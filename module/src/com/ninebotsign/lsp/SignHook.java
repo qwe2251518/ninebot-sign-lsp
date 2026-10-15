@@ -1642,7 +1642,7 @@ public class SignHook implements IXposedHookLoadPackage {
                 return null;
             }
             String[] keys = {"signEnabled", "vehicleImage", "vehicleImagePath",
-                    "venergy", "dashFix"};
+                    "venergy", "dashFix", "openDash"};
             Map<String, String> m = new java.util.LinkedHashMap<String, String>();
             for (int i = 0; i < keys.length; i++) {
                 String v = p.getString(keys[i], "");
@@ -2694,6 +2694,8 @@ public class SignHook implements IXposedHookLoadPackage {
     };
     static volatile boolean dashHookDone = false;
     static volatile boolean dashWatchStarted = false;
+    /** 拉仪表界面的那两个调试 hook（finish 栈 + 页面 extra）只装一次 */
+    static volatile boolean dashOpenHookDone = false;
     /** 上次写进去的文件长度 + 修改时间，用来判断源文件有没有换 */
     static volatile long dashAppliedLen = -1L;
     static volatile long dashAppliedAt = -1L;
@@ -2936,6 +2938,193 @@ public class SignHook implements IXposedHookLoadPackage {
         }
     }
 
+    /**
+     * 仪表界面（cn.ninebot.device.dynamic.sub.DashboardActivity）没导出，adb 起不来，只能在进程内拉。
+     * 三个 extra 照抄 App 自己那条路（SubDetailActivity.openDashboard() → CommonDynamicPageActivityKt.dynamicIntent）：
+     * device_server_id = DeviceBean.getVehicleType()、device_tag = DeviceBean.getWnumber()、
+     * config_name = "device_ui_dashboard"。少了它们，CommonDynamicPageActivity.initView 会直接 finish()。
+     */
+    static void openDashboard() {
+        if (!dashOpenHookDone) {
+            dashOpenHookDone = true;
+            // 想搞清楚它为什么一起来就自杀：把 finish() 的调用栈打出来
+            try {
+                XposedHelpers.findAndHookMethod("android.app.Activity", appCtx.getClassLoader(), "finish",
+                        new XC_MethodHook() {
+                            @Override
+                            protected void beforeHookedMethod(MethodHookParam p) {
+                                try {
+                                    if (p.thisObject != null && p.thisObject.getClass().getName()
+                                            .contains("DashboardActivity")) {
+                                        log("仪表修复：DashboardActivity 自己调了 finish()，栈＝\n"
+                                                + android.util.Log.getStackTraceString(new Throwable()));
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        });
+            } catch (Throwable ignored) {
+            }
+            // App 自己进仪表页时带了什么 extra，对照用
+            try {
+                XposedHelpers.findAndHookMethod("android.app.Activity", appCtx.getClassLoader(), "onCreate",
+                        android.os.Bundle.class, new XC_MethodHook() {
+                            @Override
+                            protected void afterHookedMethod(MethodHookParam p) {
+                                try {
+                                    if (p.thisObject == null) {
+                                        return;
+                                    }
+                                    String cn = p.thisObject.getClass().getName();
+                                    if (!cn.contains("DynamicPage") && !cn.contains("Dashboard")) {
+                                        return;
+                                    }
+                                    android.content.Intent in = ((android.app.Activity) p.thisObject).getIntent();
+                                    android.os.Bundle b = in == null ? null : in.getExtras();
+                                    log("仪表修复：进页面 " + cn
+                                            + " config_name=" + (b == null ? null : b.getString("config_name"))
+                                            + " device_tag=" + (b == null ? null : b.getString("device_tag"))
+                                            + " device_server_id=" + (b == null ? -1 : b.getInt("device_server_id", -1)));
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        });
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            Context c = appCtx;
+            if (c == null) {
+                log("仪表修复：拿不到 App 上下文，拉不起仪表界面");
+                return;
+            }
+            ClassLoader cl = c.getClassLoader();
+            Object bean = null;
+            try {
+                Class<?> dm = cl.loadClass("cn.ninebot.device.DeviceManager");
+                bean = staticField(dm, "currentDeviceBean");
+                if (bean == null) {
+                    Object list = staticField(dm, "mAuthDeviceList");
+                    if (list instanceof java.util.List && !((java.util.List) list).isEmpty()) {
+                        bean = ((java.util.List) list).get(0);
+                    }
+                }
+            } catch (Throwable t) {
+                log("仪表修复：取当前设备失败 " + t);
+            }
+            int vt = 0;
+            String tag = "";
+            if (bean != null) {
+                try {
+                    Object v = bean.getClass().getMethod("getVehicleType").invoke(bean);
+                    if (v instanceof Integer) {
+                        vt = (Integer) v;
+                    }
+                } catch (Throwable ignored) {
+                }
+                try {
+                    Object w = bean.getClass().getMethod("getWnumber").invoke(bean);
+                    if (w instanceof String) {
+                        tag = (String) w;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (tag.length() == 0) {
+                log("仪表修复：没拿到 device_tag（车架号），仪表界面会自己 finish()");
+            }
+            android.content.Intent it = new android.content.Intent();
+            it.setClassName("cn.ninebot.ninebot", "cn.ninebot.device.dynamic.sub.DashboardActivity");
+            it.putExtra("device_server_id", vt);
+            it.putExtra("device_tag", tag);
+            it.putExtra("config_name", "device_ui_dashboard");
+            it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(it);
+            log("仪表修复：已强制打开仪表界面（device_tag=" + tag + ", vehicleType=" + vt + "）");
+        } catch (Throwable t) {
+            log("仪表修复：拉仪表界面失败 " + t);
+        }
+    }
+
+    /** 读宿主的静态字段（private 也读），读不到就 null */
+    static Object staticField(Class<?> cls, String name) {
+        try {
+            java.lang.reflect.Field f = cls.getDeclaredField(name);
+            f.setAccessible(true);
+            return f.get(null);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 把 conf 里的 `openDash` 复位成 0（一次性触发用掉了）。
+     *
+     * <p>只动这一行、其余原样写回：conf 是「设置界面整份重写」的文件，注入端整份重写会丢掉
+     * 界面还没保存的手改内容。写失败也不影响本次（页面已经开了），下次开 App 会再自动进一次。
+     */
+    static void clearOpenDash() {
+        try {
+            File dir = dataDir();
+            if (dir == null) {
+                return;
+            }
+            File f = new File(dir, "ninebot-sign.conf");
+            if (!f.exists()) {
+                return;
+            }
+            List<String> lines = new ArrayList<String>();
+            BufferedReader r = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            String ln;
+            boolean hit = false;
+            while ((ln = r.readLine()) != null) {
+                if (ln.trim().startsWith("openDash=")) {
+                    ln = "openDash=0";
+                    hit = true;
+                }
+                lines.add(ln);
+            }
+            r.close();
+            if (!hit) {
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < lines.size(); i++) {
+                sb.append(lines.get(i)).append('\n');
+            }
+            FileOutputStream fo = new FileOutputStream(f, false);
+            fo.write(sb.toString().getBytes("UTF-8"));
+            fo.close();
+            // 读配置有 5 秒缓存，这里直接作废，免得复位后还被旧值拉着再开一次
+            confMap = null;
+            confAt = 0L;
+            log("仪表修复：openDash 已复位为 0");
+        } catch (Throwable t) {
+            log("仪表修复：openDash 复位失败（下次开 App 可能还会自动进仪表页）: " + t);
+        }
+    }
+
+    /**
+     * 界面上「打开仪表盘」按钮写的是一个请求时间戳（毫秒），不是 1。
+     *
+     * <p>为什么不写进 conf 文件那一行：设置界面每次保存都会拿当前开关重新拼一份 conf 覆盖文件，
+     * 真机 2026-10-16 01:01 量到的是——点了按钮两秒后 openDash=1 就没了，等九号被拉起来
+     * （还要过 MIUI 的启动确认）时什么也读不到。界面把请求写进模块自己的 SharedPreferences
+     * （带时间戳），注入进程用 XSharedPreferences 最多 5 秒就能读到，也不会被那份 conf 覆盖。
+     *
+     * <p>只认 60 秒内的请求：够九号冷启动 + 系统启动确认走完，又不至于变成「每次开 App 都跳」。
+     */
+    static boolean freshOpenDash(String v) {
+        try {
+            long ts = Long.parseLong(v);
+            long age = System.currentTimeMillis() - ts;
+            return age >= 0L && age < 60000L;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** 开关一打开就写一次；之后源文件换了（长度/时间变了）再写 */
     static void startDashboardWatch() {
         if (dashWatchStarted) {
@@ -2946,6 +3135,11 @@ public class SignHook implements IXposedHookLoadPackage {
             @Override
             public void run() {
                 boolean last = false;
+                boolean opened = false;
+                // 闩锁记的是「用掉的那个时间戳」而不是一个布尔值：同一个请求只进一次，
+                // 但用户再点一次按钮（换了新时间戳）还能再进——真机上九号进程活着时
+                // 布尔闩锁会让第二次点击完全没反应，用户只能「多点几次」（其实是等进程被杀）。
+                String lastReq = "";
                 while (true) {
                     try {
                         Thread.sleep(2000);
@@ -2962,6 +3156,37 @@ public class SignHook implements IXposedHookLoadPackage {
                             if (src != null && src.length() != dashAppliedLen) {
                                 deployDashboard("源文件变了");
                             }
+                        }
+                        // openDash：界面上「打开仪表盘」写的时间戳请求（模块 SharedPreferences）
+                        // 或手改 conf / adb 写的 1 → 强制把仪表界面拉起来（仪表 Activity 没导出，
+                        // adb 起不来，只能在 App 进程里 startActivity）
+                        String od = null;
+                        Map<String, String> up = uiPrefs();
+                        if (up != null) {
+                            od = up.get("openDash");
+                        }
+                        if (od == null) {
+                            od = conf().get("openDash");
+                        }
+                        if (od == null) {
+                            od = "";
+                        }
+                        od = od.trim();
+                        boolean fileFlag = "1".equals(od) || "true".equalsIgnoreCase(od);
+                        boolean uiReq = freshOpenDash(od);
+                        boolean newReq = uiReq && !od.equals(lastReq);
+                        if (newReq) {
+                            lastReq = od;
+                        }
+                        if ((fileFlag && !opened) || newReq) {
+                            opened = true;
+                            openDashboard();
+                            if (fileFlag) {
+                                // 一次性触发：用掉就把 conf 里那行改回 0，免得每次开 App 都自动进仪表页
+                                clearOpenDash();
+                            }
+                        } else if (!fileFlag && !uiReq) {
+                            opened = false;
                         }
                     } catch (Throwable t2) {
                     }

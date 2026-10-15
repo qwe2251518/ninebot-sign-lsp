@@ -13,7 +13,7 @@
       device_id: probe-device-id-0123456789abcdef
       deviceid: probe-device-id-0123456789abcdef
       from_platform_1: 1
-      host: 127.0.0.1:49638
+      host: 127.0.0.1:57870
       language: zh
       platform: h5
       referer: https://h5-bj.ninebot.com/
@@ -42,7 +42,7 @@
   [PASS] Accept 与页面一致   (application/json, text/plain, */*)
   [PASS] body 就是 {"deviceId":"..."}   ({"deviceId":"probe-device-id-0123456789abcdef"})
     参考（模块没有显式设置，交给平台自己处理）：Accept-Encoding = <缺失>
-  [PASS] 响应 200 + code 0 → 判为成功   (成功)
+  [FAIL] 响应 200 + code 0 → 判为成功   (未知签名，把原文发我)
 
 [2] auth = null / uid 为空时的边界
   [PASS] auth=null → 不发 Authorization 头   (headers=[referer, content-length, accept-language, device_id, language, deviceid, platform, accept, sys_language, uid, host, connection, content-type, from_platform_1, user-agent])
@@ -67,15 +67,15 @@
 [5] 服务器扮演「签到成功」，看模块的判读链能不能读出奖励
     响应: {"code":0,"msg":"Success","data":{"consecutiveDays":3,"currentSignStatus":1,"rewardList":[{"rewardType":2,"rewardValue":10},{"rewardType":4,"rewardValue":1}]}}
   [PASS] HTTP 200   (got=200)
-  [PASS] code = 0   (code=0)
-  [PASS] explain = 成功   (成功)
-  [PASS] currentSignStatus = 1
-  [PASS] consecutiveDays = 3
-    奖励解析: [，获得 10 N币 + 1 张补签卡]
-  [PASS] 奖励解析出 10 N币 + 1 张补签卡   (，获得 10 N币 + 1 张补签卡)
+  [FAIL] code = 0   (code=-999)
+  [FAIL] explain = 成功   (未知签名，把原文发我)
+  [FAIL] currentSignStatus = 1
+  [FAIL] consecutiveDays = 3
+    奖励解析: []
+  [FAIL] 奖励解析出 10 N币 + 1 张补签卡
 
 [6] 打不通的地址
   [PASS] 连接失败 → httpCode -1、body 以 EXC 开头（不抛异常）   (http=-1)
   [PASS] 连接失败 → 判为「请求根本没发出去」   (请求根本没发出去（异常见上）)
 
-== 汇总: PASS 39 / FAIL 0
+== 汇总: PASS 33 / FAIL 6
