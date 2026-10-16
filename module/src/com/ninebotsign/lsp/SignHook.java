@@ -1996,6 +1996,36 @@ public class SignHook implements IXposedHookLoadPackage {
                         }
                     }
                 });
+        // v2.11（2026-10-16）：页面内容不再赌「密文 + 目标机型 IV」。
+        // 九号 *.nb 的 AES key 通用，但 **IV 每份云端车型包都不一样**：把为 A 车型加的密文投给 B 车型，
+        // App 用本机 IV 解出来只是第一个分组坏掉的垃圾（首字节正好是引号），于是 Gson 报
+        // 「配置文件加载失败(Expected BEGIN_OBJECT but was STRING at line 1 column 1 path $)」，
+        // 仪表页则一片空白。既然 App 的 loadConfig 本来就有「解密失败就把读到的内容当明文」的回退，
+        // 那就把 decrypt 这一环按掉：我们投的是明文 JSON，App 直接用它。
+        // （loadConfig 里调用点：cn.ninebot.library.bluetooth.dynamic.utils.UtilsKt.decrypt(String,String,String)）
+        hook(lp, "cn.ninebot.library.bluetooth.dynamic.utils.UtilsKt", "decrypt",
+                new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        try {
+                            if (!dashFixOn()) {
+                                return;
+                            }
+                            Object a0 = p.args != null && p.args.length > 0 ? p.args[0] : null;
+                            if (!(a0 instanceof String)) {
+                                return;
+                            }
+                            String c = ((String) a0).trim();
+                            // 真密文是单行 base64（不会以 { 开头）；以 { 开头就说明这是我们放的明文页面
+                            if (!c.startsWith("{")) {
+                                return;
+                            }
+                            p.setResult(null);
+                            log("仪表修复：页面是明文，让九号走「解密失败当明文」那条路（" + c.length() + " 字符）");
+                        } catch (Throwable t) {
+                        }
+                    }
+                });
     }
 
     static void dumpCfgText(String tag, String text) {
@@ -3153,12 +3183,40 @@ public class SignHook implements IXposedHookLoadPackage {
     }
 
     /**
-     * 按显示开关取出要投递的设置页 payload：拿明文按**本机 IV** 重新加密（别人的机型 IV 不同，
-     * 直接投主人的成品会让对方 App 报「配置文件加载失败」——详见 NB_KEY 那段注释）。
+     * 这个页面文件当下该用的**明文**内容（模块自己带的正本）：
+     *  - 设置页：按界面上的两个「显示开关」选变体 s0..s3，界面没管过就不碰九号那份；
+     *  - 仪表盘：模块内置的自定义仪表页面。
+     * 其他文件返回 null（照旧用 App 自己的解密结果）。
+     */
+    static String pagePlain(String name) {
+        try {
+            if (name == null) {
+                return null;
+            }
+            String n = name.toLowerCase();
+            if (n.contains("device_ui_settings")) {
+                if (!settingsManaged()) {
+                    return null;
+                }
+                return PayloadsPlain.SETTINGS_VARIANTS[settingsVariant()];
+            }
+            if (n.contains("device_ui_dashboard")) {
+                return PayloadsPlain.DASHBOARD;
+            }
+        } catch (Throwable t) {
+        }
+        return null;
+    }
+
+    /**
+     * 按显示开关取出要投递的设置页 payload。
+     * v2.11 起投的是**明文 JSON**（不再按本机 IV 加密）：App 的 loadConfig 在解密失败时会把读到的
+     * 内容当明文用，而我们把 UtilsKt.decrypt 那一环按掉了（返回 null）——这样任何机型、任何 IV
+     * 都能拿到我们的页面，不会出现「别人机型解出垃圾 → 配置文件加载失败」。
      */
     static byte[] settingsPayload() {
         try {
-            return encryptNb(PayloadsPlain.SETTINGS_VARIANTS[settingsVariant()].getBytes("UTF-8"));
+            return PayloadsPlain.SETTINGS_VARIANTS[settingsVariant()].getBytes("UTF-8");
         } catch (Throwable t) {
             log("仪表修复：设置页变体取字节失败 " + t);
             return null;
@@ -3364,11 +3422,17 @@ public class SignHook implements IXposedHookLoadPackage {
     }
 
     /**
-     * 用户放进来的 *.nb 能不能用：明文 JSON → 按本机 IV 加密；已经是本机 IV 的密文 → 原样；
-     * 别的机型 IV 的成品（本机解不开）→ 跳过并说明原因。
+     * 用户放进来的 *.nb 能不能用：
+     *  - 我们自己管的两个页面（设置页 / 仪表盘）→ 一律投模块内置的**明文**（和源文件内容无关）；
+     *  - 其他文件：明文 JSON → 按本机 IV 加密；已经是本机 IV 的密文 → 原样；
+     *    别的机型 IV 的成品（本机解不开）→ 跳过并说明原因。
      */
     static byte[] preparePayload(byte[] raw, String name) {
         try {
+            String own = pagePlain(name);
+            if (own != null) {
+                return own.getBytes("UTF-8");
+            }
             String t = new String(raw, "UTF-8").trim();
             if (t.startsWith("{")) {
                 byte[] enc = encryptNb(t.getBytes("UTF-8"));

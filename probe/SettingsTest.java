@@ -270,9 +270,9 @@ public class SettingsTest {
         check("ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）",
                 cpSrcDash != null && cpSrcDash.contains("\"openDash\""), null);
         String mfSrc = slurp("module/AndroidManifest.xml");
-        check("版本号已升到 2.10",
-                mfSrc != null && mfSrc.contains("versionName=\"2.10\"")
-                        && mfSrc.contains("versionCode=\"2100\""), null);
+        check("版本号已升到 2.11",
+                mfSrc != null && mfSrc.contains("versionName=\"2.11\"")
+                        && mfSrc.contains("versionCode=\"2110\""), null);
         {
             String setSrc0 = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");
             int iDash = setSrc0 == null ? -1 : setSrc0.indexOf("section(root, \"仪表\")");
@@ -418,8 +418,9 @@ public class SettingsTest {
                 hookSrc != null && hookSrc.contains("连本机 IV 都没推出来"), null);
         check("解不开的源文件不再一直触发重投（漂移检查跳过它）",
                 hookSrc != null && hookSrc.contains("skippedSources.contains(s.getName())"), null);
-        check("设置界面说明了解不开会换回官方那份（不再是「不投」就完事）",
-                setSrc != null && setSrc.contains("就换回官方那份"), null);
+        check("设置界面说明了不再挑机型（明文投递）",
+                setSrc != null && setSrc.contains("页面文件按明文投递")
+                        && setSrc.contains("按掉九号的解密这一步"), null);
         try {
             String offTxt2 = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths
                     .get("probe/fixtures/device_ui_settings.official.nb")), "UTF-8").trim();
@@ -455,9 +456,9 @@ public class SettingsTest {
         check("漂移检查也比开头（不然那种坏文件永远认不出来）",
                 hookSrc != null && hookSrc.contains("!sameHead(dst, wh)")
                         && hookSrc.contains("!sameHead(dst, sh)"), null);
-        check("设置界面在「仪表」卡片里说明了「按本机机型加密」",
-                setSrc != null && setSrc.contains("页面文件按本机机型加密")
-                        && setSrc.contains("反推本机 IV"), null);
+        check("设置界面在「仪表」卡片里说明了「明文投递、不再挑机型」",
+                setSrc != null && setSrc.contains("页面文件按明文投递")
+                        && setSrc.contains("不再挑机型"), null);
         check("设置界面有「显示开关」这一节和两个开关",
                 setSrc != null && setSrc.contains("显示开关") && setSrc.contains("显示「关闭」档")
                         && setSrc.contains("显示「氮气加速」") && setSrc.contains("showEnergyOff")
@@ -556,6 +557,44 @@ public class SettingsTest {
         check("等不到时给用户弹一句提示（toast）",
                 shSrc != null && shSrc.indexOf("static void toast(") >= 0
                         && shSrc.indexOf("toast(\"九号还没加载完车辆信息") >= 0, null);
+        say("");
+        say("-- 9i. v2.11：不再赌目标机型的 IV —— 投明文 + 把 App 的解密那环按掉 --");
+        check("注入端有 pagePlain(name)：设置页取变体、仪表盘取内置页面",
+                shSrc != null && shSrc.indexOf("static String pagePlain(String name)") >= 0
+                        && shSrc.indexOf("PayloadsPlain.SETTINGS_VARIANTS[settingsVariant()]") >= 0
+                        && shSrc.indexOf("return PayloadsPlain.DASHBOARD;") >= 0, null);
+        check("按掉了九号的解密函数 UtilsKt#decrypt（loadConfig 里那条调用）",
+                shSrc != null
+                        && shSrc.indexOf("\"cn.ninebot.library.bluetooth.dynamic.utils.UtilsKt\", \"decrypt\"") >= 0
+                        && shSrc.indexOf("p.setResult(null);") >= 0, null);
+        check("只对以 { 开头的明文页面（= 我们放的那份）动手，且受 dashFixOn 守门",
+                shSrc != null && shSrc.indexOf("!c.startsWith(\"{\")") >= 0
+                        && shSrc.indexOf("if (!dashFixOn()) {") >= 0, null);
+        check("设置页 payload 改成直接投明文（不再 encryptNb）",
+                shSrc != null
+                        && shSrc.indexOf("PayloadsPlain.SETTINGS_VARIANTS[settingsVariant()].getBytes(\"UTF-8\")") >= 0
+                        && shSrc.indexOf("return encryptNb(PayloadsPlain.SETTINGS_VARIANTS") < 0, null);
+        check("preparePayload 对自己管的那两个页面一律给明文",
+                shSrc != null && shSrc.indexOf("String own = pagePlain(name);") >= 0
+                        && shSrc.indexOf("return own.getBytes(\"UTF-8\");") >= 0, null);
+        check("仪表盘页面是模块内置的正本（DASHBOARD）",
+                PayloadsPlain.DASHBOARD != null && PayloadsPlain.DASHBOARD.length() > 5000, null);
+        check("内置仪表盘是合法页面 JSON（以 { 开头以 } 结尾、含 \"view\"）",
+                PayloadsPlain.DASHBOARD != null && PayloadsPlain.DASHBOARD.startsWith("{")
+                        && PayloadsPlain.DASHBOARD.endsWith("}")
+                        && PayloadsPlain.DASHBOARD.indexOf("\"view\"") > 0, null);
+        check("pagePlain 认得出这两种页面文件（带/不带 .nb 都行）",
+                PayloadsPlain.DASHBOARD.equals(SignHook.pagePlain("device_ui_dashboard.nb"))
+                        && PayloadsPlain.DASHBOARD.equals(SignHook.pagePlain("device_ui_dashboard")), null);
+        check("别的页面文件不碰（照旧用 App 自己的解密结果）",
+                SignHook.pagePlain("device_ui_detail.nb") == null
+                        && SignHook.pagePlain("device_ui_commands.nb") == null
+                        && SignHook.pagePlain(null) == null, null);
+        {
+            byte[] pd = SignHook.preparePayload("x".getBytes("UTF-8"), "device_ui_dashboard.nb");
+            check("仪表盘 payload 出来就是明文 JSON（不经过加密）",
+                    pd != null && new String(pd, "UTF-8").equals(PayloadsPlain.DASHBOARD), null);
+        }
         say("== 结果：PASS=" + pass + " FAIL=" + fail + " ==");
         try {
             java.io.OutputStream os = new java.io.FileOutputStream("probe/settings_report.txt");
