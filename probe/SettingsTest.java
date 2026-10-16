@@ -270,9 +270,9 @@ public class SettingsTest {
         check("ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）",
                 cpSrcDash != null && cpSrcDash.contains("\"openDash\""), null);
         String mfSrc = slurp("module/AndroidManifest.xml");
-        check("版本号已升到 2.5",
-                mfSrc != null && mfSrc.contains("versionName=\"2.5\"")
-                        && mfSrc.contains("versionCode=\"250\""), null);
+        check("版本号已升到 2.6",
+                mfSrc != null && mfSrc.contains("versionName=\"2.6\"")
+                        && mfSrc.contains("versionCode=\"260\""), null);
         say("");
         say("-- 9c. 「打开仪表盘」按钮：写 openDash=1 → 注入端拉起并复位 --");
         String setSrc = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");

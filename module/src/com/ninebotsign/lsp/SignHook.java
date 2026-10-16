@@ -1937,8 +1937,54 @@ public class SignHook implements IXposedHookLoadPackage {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam p) {
                         try {
-                            log("动态配置：要解密 "
-                                    + (p.args != null && p.args.length > 1 ? p.args[1] : "?"));
+                            Object a0 = p.args != null && p.args.length > 0 ? p.args[0] : null;
+                            String nm = p.args != null && p.args.length > 1 ? String.valueOf(p.args[1]) : "?";
+                            String info = "?";
+                            int alen = -1;
+                            if (a0 instanceof String) {
+                                String s0 = (String) a0;
+                                alen = s0.length();
+                                info = "String(" + alen + ") " + s0.substring(0, Math.min(30, alen));
+                            } else if (a0 instanceof byte[]) {
+                                byte[] b0 = (byte[]) a0;
+                                alen = b0.length;
+                                info = "byte[" + alen + "]";
+                                try {
+                                    info += " " + new String(b0, 0, Math.min(30, alen), "UTF-8");
+                                } catch (Throwable t2) {
+                                }
+                            } else if (a0 != null) {
+                                info = a0.getClass().getName();
+                            }
+                            // 只记可能和设置页/仪表盘有关的那几次，别被 15 种语言的 strings 刷屏
+                            if (alen > 20000 || nm.toLowerCase().contains("setting")) {
+                                log("动态配置：要解密 name=" + nm + " args=" + info);
+                            }
+                        } catch (Throwable t) {
+                        }
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        try {
+                            Object r = p.getResult();
+                            if (r instanceof String) {
+                                String s = (String) r;
+                                if (s.length() > 20000) {
+                                    log("动态配置：解密结果 String(" + s.length() + ") 含氮气="
+                                            + s.contains("string.nitro_speed") + " 含关闭="
+                                            + s.contains("setting_tap_lock_state_off") + " 开头="
+                                            + s.substring(0, Math.min(40, s.length())));
+                                }
+                            } else if (r instanceof byte[]) {
+                                byte[] b = (byte[]) r;
+                                if (b.length > 20000) {
+                                    String s = new String(b, "UTF-8");
+                                    log("动态配置：解密结果 byte[" + b.length + "] 含氮气="
+                                            + s.contains("string.nitro_speed") + " 含关闭="
+                                            + s.contains("setting_tap_lock_state_off"));
+                                }
+                            }
                         } catch (Throwable t) {
                         }
                     }
@@ -2091,6 +2137,8 @@ public class SignHook implements IXposedHookLoadPackage {
 
         // 顺带把云下发的动态配置（files/dynamic_config_new 里的 JSON）导到外部目录，
         // 「动能回收」这类设置项的取值列表、以及还有哪些功能，都写在这份配置里；adb 直接 pull 出来看。
+        // 2026-10-16：这套排查用的导出/全盘扫描挺重（一次要抄十几 MB），改成配置里写 diag=1 才跑，
+        // 免得平时每次开 App 都扫一遍。
         try {
             new Thread(new Runnable() {
                 @Override
@@ -2099,7 +2147,11 @@ public class SignHook implements IXposedHookLoadPackage {
                         Thread.sleep(9000L);
                     } catch (Throwable t) {
                     }
+                    if (!confOn("diag", false)) {
+                        return;
+                    }
                     dumpDynamicConfigOnce();
+                    needleHuntOnce();
                 }
             }).start();
         } catch (Throwable t) {
@@ -2135,13 +2187,133 @@ public class SignHook implements IXposedHookLoadPackage {
             copyTree(new File(root, "shared_prefs"), new File(dst, "_shared_prefs"), 0, cnt, bytes);
             copyTree(new File(root, "databases"), new File(dst, "_databases"), 0, cnt, bytes);
             copyTree(c.getFilesDir(), new File(dst, "_files"), 0, cnt, bytes);
+            copyTree(new File(root, "cache"), new File(dst, "_cache"), 0, cnt, bytes);
             log("动态配置：已导出 " + cnt[0] + " 个文件 / " + bytes[0] + " 字节 → " + dst);
+            // 诊断（2026-10-16）：九号换了 payload 后仍旧解析旧页面，怀疑它在别处缓存了**解密后的文本**。
+            // 把 dynamic_config_new 与 cache/ 的文件明细打进日志，找出那份缓存。
+            StringBuilder sb = new StringBuilder();
+            listTree(new File(c.getFilesDir(), "dynamic_config_new"), 0, sb);
+            listTree(new File(root, "cache"), 0, sb);
+            String s = sb.toString();
+            log("动态配置：明细共 " + s.length() + " 字符");
+            for (int i = 0; i < s.length(); i += 900) {
+                log("动态配置：明细 " + s.substring(i, Math.min(s.length(), i + 900)));
+            }
         } catch (Throwable t) {
             log("动态配置：导出失败 " + t);
         }
     }
 
+    static boolean needleHunted = false;
+
+    /**
+     * 诊断（2026-10-16）：九号换了 payload 后仍旧解析旧页面 —— 全盘找「关闭」那句 JSON，
+     * 定位它到底从哪个文件读的设置页文本（v2 变体里没有这句话，命中处就是真凶）。
+     */
+    static void needleHuntOnce() {
+        if (needleHunted) {
+            return;
+        }
+        needleHunted = true;
+        try {
+            Context c = appCtx;
+            if (c == null) {
+                return;
+            }
+            String[] needles = { "setting_tap_lock_state_off", "string.nitro_speed" };
+            int[] hits = new int[] { 0 };
+            long[] scanned = new long[] { 0 };
+            log("查找缓存：扫描 " + c.getDataDir());
+            needleWalk(c.getDataDir(), needles, hits, scanned, 0);
+            File ext = c.getExternalFilesDir(null);
+            if (ext != null) {
+                needleWalk(ext, needles, hits, scanned, 0);
+            }
+            log("查找缓存：扫了 " + scanned[0] + " 字节，命中 " + hits[0] + " 个文件");
+            File zip = new File(new File(c.getFilesDir(), "dynamic_config_new"), "14101.zip");
+            if (zip.isFile()) {
+                File out = new File(new File(c.getExternalFilesDir(null), "dyncfg"), "14101.zip");
+                copyFile(zip, out);
+                log("查找缓存：14101.zip " + zip.length() + "B → "
+                        + (out.isFile() ? out.length() : -1) + "B");
+            }
+        } catch (Throwable t) {
+            log("查找缓存：出错 " + t);
+        }
+    }
+
+    static void needleWalk(File dir, String[] needles, int[] hits, long[] scanned, int depth) {
+        if (dir == null || !dir.exists() || depth > 8 || scanned[0] > 80L * 1024 * 1024) {
+            return;
+        }
+        File[] kids = dir.listFiles();
+        if (kids == null) {
+            return;
+        }
+        for (int i = 0; i < kids.length; i++) {
+            File f = kids[i];
+            if (f.isDirectory()) {
+                needleWalk(f, needles, hits, scanned, depth + 1);
+                continue;
+            }
+            long len = f.length();
+            if (len <= 0 || len > 3L * 1024 * 1024) {
+                continue;
+            }
+            String n = f.getName().toLowerCase();
+            if (n.endsWith(".so") || n.endsWith(".dex") || n.endsWith(".mp4") || n.endsWith(".ttf")
+                    || n.endsWith(".apk") || n.endsWith(".mp3") || n.endsWith(".ogg") || n.endsWith(".zip")) {
+                continue;
+            }
+            try {
+                byte[] buf = new byte[(int) len];
+                java.io.FileInputStream in = new java.io.FileInputStream(f);
+                int off = 0;
+                while (off < buf.length) {
+                    int r = in.read(buf, off, buf.length - off);
+                    if (r <= 0) {
+                        break;
+                    }
+                    off += r;
+                }
+                in.close();
+                scanned[0] += len;
+                String s = new String(buf, 0, off, "UTF-8");
+                for (int k = 0; k < needles.length; k++) {
+                    int at = s.indexOf(needles[k]);
+                    if (at >= 0) {
+                        hits[0]++;
+                        log("查找缓存：命中 " + f.getAbsolutePath() + " " + len + "B 第 " + at
+                                + " 字节起 = " + needles[k]);
+                        break;
+                    }
+                }
+            } catch (Throwable t) {
+            }
+        }
+    }
+
     static int dynCfgLogs = 0;
+
+    /** 诊断用：把一棵目录树的「路径 大小」拼成一行，供日志排查 */ 
+    static void listTree(File dir, int depth, StringBuilder sb) {
+        if (dir == null || !dir.exists() || depth > 4) {
+            return;
+        }
+        File[] kids = dir.listFiles();
+        if (kids == null) {
+            return;
+        }
+        for (int i = 0; i < kids.length; i++) {
+            File f = kids[i];
+            if (f.isDirectory()) {
+                sb.append(f.getName()).append("/ ");
+                listTree(f, depth + 1, sb);
+            } else {
+                sb.append(f.getName()).append(':').append(f.length()).append(' ');
+            }
+        }
+    }
 
     static void copyTree(File src, File dst, int depth, int[] cnt, long[] bytes) {
         if (src == null || !src.exists() || depth > 3) {
@@ -2973,13 +3145,17 @@ public class SignHook implements IXposedHookLoadPackage {
         }
     }
 
-    /** 按显示开关解码出要投递的设置页 payload（Payloads 里内置的 4 个变体） */
+    /**
+     * 按显示开关取出要投递的设置页 payload（Payloads 里内置的 4 个变体）。
+     * 2026-10-16 实测教训：九号的 *.nb 是**单行 base64 文本**，必须原样写文本（v3 = 29848 字节）；
+     * 上一版错写成 base64 解码后的裸密文（22384 字节），App 读不出来，会一直用缓存里的旧页面
+     * —— 证据：dyncfg_out 抓到的 PageConfig 是旧「关闭版」文本，含 setting_tap_lock_state_off 但没有 nitro_speed。
+     */
     static byte[] settingsPayload() {
         try {
-            return android.util.Base64.decode(Payloads.SETTINGS_VARIANTS[settingsVariant()],
-                    android.util.Base64.DEFAULT);
+            return Payloads.SETTINGS_VARIANTS[settingsVariant()].getBytes("UTF-8");
         } catch (Throwable t) {
-            log("仪表修复：设置页变体解码失败 " + t);
+            log("仪表修复：设置页变体取字节失败 " + t);
             return null;
         }
     }
