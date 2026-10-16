@@ -1,15 +1,15 @@
 九号自动签到 —— 设置界面 → ninebot-sign.conf 离线验证
 
 -- 1. 都关（默认） --
-# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=0\ndashFix=0\n
+# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=0\ndashFix=0\nfakeExpiry=0\n
   [PASS] 第一行是 '#' 表头   (# 由「九号自动签到」设置界面生成；想手动改配置)
   [PASS] 关掉车图时写 vehicleImage=0
   [PASS] 车图关时不写 vehicleImagePath
   [PASS] 文本以换行结尾、没有 CR
-  [PASS] 没有多余空行   (lines=4)
+  [PASS] 没有多余空行   (lines=5)
 
 -- 2. 车图开（含自定义路径） --
-# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=1\nvehicleImagePath=/sdcard/Pictures/car.png\ndashFix=0\n
+# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=1\nvehicleImagePath=/sdcard/Pictures/car.png\ndashFix=0\nfakeExpiry=0\n
   [PASS] 车图开写成 vehicleImage=1   (1)
   [PASS] 自定义图片路径写入   (/sdcard/Pictures/car.png)
   [PASS] 键名全是小写比较能命中（配置读回时按小写匹配）
@@ -19,9 +19,9 @@
   [PASS] vehicleImage=1 仍在
 
 -- 5. 值里的换行 / 首尾空格 --
-# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=1\nvehicleImagePath=/sdcard/ab.png\ndashFix=0\n
+# 由「九号自动签到」设置界面生成；想手动改配置就先删掉这一行\nsignEnabled=1\nvehicleImage=1\nvehicleImagePath=/sdcard/ab.png\ndashFix=0\nfakeExpiry=0\n
   [PASS] 路径首尾空格被去掉、里头的换行被拍掉   (/sdcard/ab.png)
-  [PASS] 行数没有因为注入的换行变多   (lines=5)
+  [PASS] 行数没有因为注入的换行变多   (lines=6)
 
 -- 6. uiOn / uiNz 的真值判断 --
   [PASS] uiOn("1")
@@ -43,6 +43,7 @@
 signEnabled=0
 vehicleImage=0
 dashFix=0
+fakeExpiry=0
 )
   [PASS] confOn 的真值判断认得 0/false/off
   [PASS] 老配置（没有这个键）按「开」处理   (1)
@@ -62,7 +63,7 @@ dashFix=0
   [PASS] 注入端往 <车号>/code 里写 device_ui_dashboard.nb
   [PASS] ConfProvider 的 KEYS 带上了 dashFix
   [PASS] ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）
-  [PASS] 版本号已升到 2.11
+  [PASS] 版本号已升到 2.12
   [PASS] 「仪表」卡片排在「九号出行页面（显示开关）」前面
   [PASS] 显示开关那一段注了「开启「修复仪表不显示时速」开关后生效」
   [PASS] 显示开关卡片里那段长说明（「这两个开关只换九号出行的页面文件」）已删掉
@@ -146,6 +147,7 @@ signEnabled=1
 vehicleImage=1
 vehicleImageStamp=12345-1700000000
 dashFix=0
+fakeExpiry=0
 )
   [PASS] 车图开关关掉时不写 vehicleImageStamp
   [PASS] 开关开着但没在相册选过图 → 不写这一行
@@ -176,4 +178,20 @@ dashFix=0
   [PASS] pagePlain 认得出这两种页面文件（带/不带 .nb 都行）
   [PASS] 别的页面文件不碰（照旧用 App 自己的解密结果）
   [PASS] 仪表盘 payload 出来就是明文 JSON（不经过加密）
-== 结果：PASS=128 FAIL=0 ==
+
+-- 9j. v2.12：「有效期显示为 9999 年」只是个门面 --
+  [PASS] 注入端挂钩 TextView#setText（九号那行日期就是这么画上去的）
+  [PASS] 替换后回写（setText(fixed)），且只在开关开着时动手
+  [PASS] 只看带「有效期」的文字（别的文字一律不碰）
+  [PASS] 开关 key 是 fakeExpiry，且已进 ConfProvider 的 KEYS（否则传不到九号进程）
+  [PASS] ConfText 会写 fakeExpiry（0/1 都写）
+  [PASS] 设置界面有「有效期显示为 9999.12.31」这一项，且排在「关于」之前
+  [PASS] 设置界面里那个开关双向绑定到 fakeExpiry
+  [PASS] 年月日整串都换（2027.02.22 → 9999.12.31）
+  [PASS] 分隔符保持原样（2020-5-1 → 9999-12-31）
+  [PASS] 已经写过 9999.12.31 的不再动手（天然不递归）
+  [PASS] 不带「有效期」的文字一律不动
+  [PASS] 空串 / null 不炸
+  [PASS] 不像日期的一串数字不换（有效期剩余 20270222 天）
+  [PASS] 同一句里只换第一处日期（不会把别处的数字也吞掉）
+== 结果：PASS=142 FAIL=0 ==

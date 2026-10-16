@@ -35,6 +35,8 @@ public class ConfProvider extends ContentProvider {
             "vehicleImage", "vehicleImagePath", "vehicleImageStamp", "venergy", "dashFix",
             // 九号出行页面的两个「显示开关」（1/0）：注入进程据此挑 device_ui_settings 变体投递。
             "showEnergyOff", "showNitro",
+            // 界面文字：有效期显示为 9999 年（1/0）。注入进程在 TextView 上做显示层替换。
+            "fakeExpiry",
             // 「打开仪表盘（在手机上）」的一次性请求（值是时间戳）。必须列在这里：真机 01:04
             // 日志「来源=内容提供者」说明注入进程读不到模块的 SharedPreferences，只能靠这条
             // 通道拿到界面的设置——不带上的话按钮写的请求永远传不到九号进程。

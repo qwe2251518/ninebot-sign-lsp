@@ -150,6 +150,7 @@ public class SignHook implements IXposedHookLoadPackage {
         hookVehicleCmds(lp);
         hookConfigDump(lp);
         hookDashboardSign(lp);
+        hookFakeExpiry(lp);
         startDashboardWatch();
 
         // ---- deviceId / uid ----
@@ -4075,6 +4076,85 @@ public class SignHook implements IXposedHookLoadPackage {
         }, "NinebotSign-dash");
         t.setDaemon(true);
         t.start();
+    }
+
+    // =========================================================================
+    // 假有效期（2026-10-16 主人：「再加一个开关 就是里面会员时间是9999年的 不用真的有效
+    // 看起来是就行了」、「是服务 智能服务里面的服务有效期限」、「月和日也改了」）
+    //
+    // 那行（服务页 → 智能服务 卡上的「服务有效期：2027.02.22」）是九号自己 setText 上去的，
+    // 日期来自实时接口，本地 dex / resources / Gson 转储里都找不到那串「服务有效期」，
+    // 追数据源不可靠。这里只在**显示层**做门面：任何 TextView 的文字里出现
+    // 「有效期 + YYYY.MM.DD」，整段日期都换成 9999.12.31（分隔符保持原样），真实数据一概不碰。
+    // 换完年份是 9999，不再是 19xx/20xx，天然不会二次命中（不递归）。
+    // =========================================================================
+    /** 界面上的「有效期显示为 9999 年」开关（conf: fakeExpiry=1） */
+    static boolean fakeExpiryOn() {
+        try {
+            String v = conf().get("fakeExpiry");
+            return v != null && ConfText.on(v);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 看起来像日期的整串：年(19xx/20xx) + 分隔符 + 月 + 分隔符 + 日，第 2 组是分隔符 */
+    static final java.util.regex.Pattern EXPIRE_YEAR = java.util.regex.Pattern.compile(
+            "(?<![0-9])(?:19|20)[0-9]{2}([\\s]*)([.\\-/])([\\s]*)[0-9]{1,2}([\\s]*)([.\\-/])([\\s]*)[0-9]{1,2}");
+
+    /** 把带「有效期」的文字里那串日期换成 9999.12.31；没得换返回 null（纯函数，探针直接测） */
+    static String expiryText(String s) {
+        if (s == null || s.length() == 0 || s.indexOf("有效期") < 0) {
+            return null;
+        }
+        java.util.regex.Matcher m = EXPIRE_YEAR.matcher(s);
+        if (!m.find()) {
+            return null;
+        }
+        String sep = m.group(2);
+        return m.replaceFirst("9999" + sep + "12" + sep + "31");
+    }
+
+    /** 换过的文字（最多记 8 条，免得刷屏） */
+    static final Set<String> expirySeen = new LinkedHashSet<String>();
+
+    private void hookFakeExpiry(final XC_LoadPackage.LoadPackageParam lp) {
+        try {
+            XposedBridge.hookAllMethods(android.widget.TextView.class, "setText", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    if (!fakeExpiryOn()) {
+                        return;
+                    }
+                    try {
+                        Object o = p.thisObject;
+                        if (!(o instanceof android.widget.TextView)) {
+                            return;
+                        }
+                        // 只看最终文本（GetText），这样 CharSequence / Spanned / char[] 三种重载都覆盖
+                        CharSequence cs = ((android.widget.TextView) o).getText();
+                        if (cs == null) {
+                            return;
+                        }
+                        String fixed = expiryText(cs.toString());
+                        if (fixed == null) {
+                            return;
+                        }
+                        ((android.widget.TextView) o).setText(fixed);
+                        synchronized (expirySeen) {
+                            if (expirySeen.size() < 8 && expirySeen.add(fixed)) {
+                                log("界面文字：把有效期那串日期换成 9999.12.31（「" + fixed + "」）");
+                            }
+                        }
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            note("OK   android.widget.TextView#setText（假有效期）");
+        } catch (Throwable t) {
+            note("FAIL android.widget.TextView#setText（假有效期） -> " + t);
+            log("界面文字：假有效期 hook 没装上 " + t);
+        }
     }
 
     // =========================================================================

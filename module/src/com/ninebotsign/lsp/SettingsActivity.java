@@ -67,7 +67,7 @@ public class SettingsActivity extends Activity {
     private static final int RED = 0xFFE64340;
 
     /** 版本号（与 AndroidManifest 的 versionName 保持一致） */
-    private static final String VER = "2.11";
+    private static final String VER = "2.12";
 
     /** 项目主页 */
     private static final String REPO = "https://github.com/qwe2251518/ninebot-sign-lsp";
@@ -84,6 +84,8 @@ public class SettingsActivity extends Activity {
     private Switch energyOn;
     /** 车控：氮气加速开关（开＝1 / 关＝0） */
     private Switch nitroOn;
+    /** 界面文字：有效期显示为 9999 年（纯显示，不碰真实数据） */
+    private Switch fakeExpiryOn;
     /**
      * 这两个开关「这次被动过」的标记：没动过就按 conf 里原来的值原样带上，
      * 一个从来没设过的（空值）就不干预车上的设置。
@@ -451,6 +453,25 @@ public class SettingsActivity extends Activity {
                         + "关＝那一项不显示，恢复官方页面。",
                 nitroOn));
 
+        // 假有效期（2026-10-16 主人：「再加一个开关 就是里面会员时间是9999年的 不用真的有效
+        //   看起来是就行了」→「是服务 智能服务里面的服务有效期限」）
+        // 纯门面：服务页 → 智能服务 卡上那行「服务有效期：2027.02.22」是九号自己 setText 上去的，
+        // 日期来自实时接口（本地 dex/resources/Gson 转储里都没有那串字）。模块不追数据源，
+        // 只在显示层把带「有效期」的文字里的年份换成 9999，月份日不动，真实数据一概不碰。
+        LinearLayout expC = section(root, "界面文字");
+        fakeExpiryOn = mkSwitch();
+        fakeExpiryOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
+                if (!loading) {
+                    save(true);
+                }
+            }
+        });
+        expC.addView(row(Glyph.INFO, "有效期显示为 9999.12.31",
+                "只看样子：九号里「服务有效期：2027.02.22」这类文字，整串日期统一显示成 9999.12.31；"
+                        + "不改任何真实数据，也不影响能不能用。",
+                fakeExpiryOn));
+
         // 关于
         LinearLayout c4 = section(root, "关于");
         c4.addView(row(Glyph.INFO, "项目主页", REPO, null));
@@ -539,6 +560,10 @@ public class SettingsActivity extends Activity {
             nitroOn.setChecked("1".equals(p.getString("showNitro", "0")));
         }
         nitroTouched = false;
+        // 界面文字：有效期显示为 9999 年（默认关）
+        if (fakeExpiryOn != null) {
+            fakeExpiryOn.setChecked("1".equals(p.getString("fakeExpiry", "0")));
+        }
         loading = false;
         updateVehStatus();
     }
@@ -643,6 +668,8 @@ public class SettingsActivity extends Activity {
         m.put("vnitro", nVal == null ? "" : nVal);
         // 仪表修复开关
         m.put("dashFix", dashOn != null && dashOn.isChecked() ? "1" : "0");
+        // 界面文字：有效期显示为 9999 年（0/1 都写；注入端只做显示层替换）
+        m.put("fakeExpiry", fakeExpiryOn != null && fakeExpiryOn.isChecked() ? "1" : "0");
         // 「打开仪表盘」的一次性请求：带着它一起保存，界面每次整份重写时才不会把它抹掉。
         // 只带 60 秒内的（注入端也只认 60 秒内的），过期的顺手清掉，免得文件里留一行死值。
         String req = sp().getString("openDash", "");

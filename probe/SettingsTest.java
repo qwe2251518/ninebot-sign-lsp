@@ -137,7 +137,7 @@ public class SettingsTest {
         check("关掉车图时写 vehicleImage=0", parse(t1).get("vehicleimage").equals("0"), null);
         check("车图关时不写 vehicleImagePath", !t1.contains("vehicleImagePath"), null);
         check("文本以换行结尾、没有 CR", t1.endsWith("\n") && !t1.contains("\r"), null);
-        check("没有多余空行", countLines(t1) == 4, "lines=" + countLines(t1));
+        check("没有多余空行", countLines(t1) == 5, "lines=" + countLines(t1));
 
         // ------------------------------------------------------------------
         say("");
@@ -172,7 +172,7 @@ public class SettingsTest {
         Map<String, String> p5 = parse(t5);
         check("路径首尾空格被去掉、里头的换行被拍掉",
                 "/sdcard/ab.png".equals(p5.get("vehicleimagepath")), p5.get("vehicleimagepath"));
-        check("行数没有因为注入的换行变多", countLines(t5) == 5, "lines=" + countLines(t5));
+        check("行数没有因为注入的换行变多", countLines(t5) == 6, "lines=" + countLines(t5));
 
         // ------------------------------------------------------------------
         say("");
@@ -270,9 +270,9 @@ public class SettingsTest {
         check("ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）",
                 cpSrcDash != null && cpSrcDash.contains("\"openDash\""), null);
         String mfSrc = slurp("module/AndroidManifest.xml");
-        check("版本号已升到 2.11",
-                mfSrc != null && mfSrc.contains("versionName=\"2.11\"")
-                        && mfSrc.contains("versionCode=\"2110\""), null);
+        check("版本号已升到 2.12",
+                mfSrc != null && mfSrc.contains("versionName=\"2.12\"")
+                        && mfSrc.contains("versionCode=\"2120\""), null);
         {
             String setSrc0 = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");
             int iDash = setSrc0 == null ? -1 : setSrc0.indexOf("section(root, \"仪表\")");
@@ -595,6 +595,47 @@ public class SettingsTest {
             check("仪表盘 payload 出来就是明文 JSON（不经过加密）",
                     pd != null && new String(pd, "UTF-8").equals(PayloadsPlain.DASHBOARD), null);
         }
+        say("");
+        say("-- 9j. v2.12：「有效期显示为 9999 年」只是个门面 --");
+        check("注入端挂钩 TextView#setText（九号那行日期就是这么画上去的）",
+                shSrc != null && shSrc.indexOf("hookFakeExpiry") >= 0
+                        && shSrc.indexOf("android.widget.TextView.class, \"setText\"") >= 0, null);
+        check("替换后回写（setText(fixed)），且只在开关开着时动手",
+                shSrc != null && shSrc.indexOf("((android.widget.TextView) o).setText(fixed);") >= 0
+                        && shSrc.indexOf("if (!fakeExpiryOn()) {") >= 0, null);
+        check("只看带「有效期」的文字（别的文字一律不碰）",
+                shSrc != null && shSrc.indexOf("s.indexOf(\"有效期\") < 0") >= 0, null);
+        check("开关 key 是 fakeExpiry，且已进 ConfProvider 的 KEYS（否则传不到九号进程）",
+                shSrc != null && shSrc.indexOf("conf().get(\"fakeExpiry\")") >= 0
+                        && slurp("module/src/com/ninebotsign/lsp/ConfProvider.java") != null
+                        && slurp("module/src/com/ninebotsign/lsp/ConfProvider.java").indexOf("\"fakeExpiry\"") >= 0, null);
+        check("ConfText 会写 fakeExpiry（0/1 都写）",
+                slurp("module/src/com/ninebotsign/lsp/ConfText.java") != null
+                        && slurp("module/src/com/ninebotsign/lsp/ConfText.java").indexOf("fakeExpiry=") >= 0, null);
+        {
+            String sset = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");
+            check("设置界面有「有效期显示为 9999.12.31」这一项，且排在「关于」之前",
+                    sset != null && sset.contains("有效期显示为 9999.12.31")
+                            && sset.indexOf("有效期显示为 9999.12.31") < sset.indexOf("section(root, \"关于\")"), null);
+            check("设置界面里那个开关双向绑定到 fakeExpiry",
+                    sset != null && sset.contains("p.getString(\"fakeExpiry\", \"0\")")
+                            && sset.contains("m.put(\"fakeExpiry\""), null);
+        }
+        check("年月日整串都换（2027.02.22 → 9999.12.31）",
+                "服务有效期：9999.12.31".equals(SignHook.expiryText("服务有效期：2027.02.22")), null);
+        check("分隔符保持原样（2020-5-1 → 9999-12-31）",
+                "有效期至 9999-12-31".equals(SignHook.expiryText("有效期至 2020-5-1")), null);
+        check("已经写过 9999.12.31 的不再动手（天然不递归）",
+                SignHook.expiryText("服务有效期：9999.12.31") == null, null);
+        check("不带「有效期」的文字一律不动",
+                SignHook.expiryText("2027.02.22 签到成功") == null, null);
+        check("空串 / null 不炸",
+                SignHook.expiryText("") == null && SignHook.expiryText(null) == null, null);
+        check("不像日期的一串数字不换（有效期剩余 20270222 天）",
+                SignHook.expiryText("有效期剩余 20270222 天") == null, null);
+        check("同一句里只换第一处日期（不会把别处的数字也吞掉）",
+                "有效期 9999.12.31，订单 20250101".equals(
+                        SignHook.expiryText("有效期 2020.1.1，订单 20250101")), null);
         say("== 结果：PASS=" + pass + " FAIL=" + fail + " ==");
         try {
             java.io.OutputStream os = new java.io.FileOutputStream("probe/settings_report.txt");

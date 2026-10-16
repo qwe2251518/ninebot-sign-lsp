@@ -69,6 +69,9 @@ public final class ConfText {
         // 仪表修复：打开后注入端让 DynamicConfigManager 的 mCheckSign 一直为 false
         // （跳过仪表资源的签名校验），并把自定义仪表文件拷进 <车号>/code/。0/1 都写。
         sb.append("dashFix=").append(on(m.get("dashFix")) ? "1" : "0").append('\n');
+        // 假有效期（2026-10-16 主人：「再加一个开关 就是里面会员时间是9999年的 不用真的有效 看起来是就行了」）：
+        // 只换界面上文字里的年份，不动任何真实数据。0/1 都写。
+        sb.append("fakeExpiry=").append(on(m.get("fakeExpiry")) ? "1" : "0").append('\n');
         // 「打开仪表盘」的一次性请求：值是当时的时间戳（毫秒）。带在 conf 里的唯一原因是，
         // 设置界面每次保存都整份重写这个文件（onResume 也会推一次），不带上就会把请求抹掉
         // ——真机 2026-10-16 01:01 量到：点完按钮两秒后 openDash=1 就没了，九号起来时读不到。
