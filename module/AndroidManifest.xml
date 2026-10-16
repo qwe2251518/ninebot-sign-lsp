@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ninebotsign.lsp"
-    android:versionCode="210"
-    android:versionName="2.1">
+    android:versionCode="240"
+    android:versionName="2.4">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -54,7 +54,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="九号出行自动签到：打开 app 时在进程内捕获 token/deviceId，之后直接调用签到接口完成每日签到" />
+            android:value="九号出行增强：打开 app 时在进程内捕获 token/deviceId 完成每日自动签到；跳过仪表资源签名校验并能自动投递自定义 *.nb 页面文件（仪表盘、设置页等）；直接下发车辆参数命令（能量回收强度、氮气加速）" />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />

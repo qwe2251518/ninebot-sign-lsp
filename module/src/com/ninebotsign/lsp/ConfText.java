@@ -48,6 +48,13 @@ public final class ConfText {
         if (en.length() > 0) {
             sb.append("venergy=").append(en).append('\n');
         }
+        // 氮气加速（车控）：1 开 / 0 关 —— 注入端据此把两个档位数据块的 gear_nitro_speed
+        // （offset 28，2 字节）写成 1/0，命令是 setGearNitroSpeed（S档）/ setGearNitroSpeed2（二档）。
+        // 留空表示「模块不管这项」。
+        String nv = nz(m.get("vnitro"));
+        if (nv.length() > 0) {
+            sb.append("vnitro=").append(nv).append('\n');
+        }
         // 仪表修复：打开后注入端让 DynamicConfigManager 的 mCheckSign 一直为 false
         // （跳过仪表资源的签名校验），并把自定义仪表文件拷进 <车号>/code/。0/1 都写。
         sb.append("dashFix=").append(on(m.get("dashFix")) ? "1" : "0").append('\n');

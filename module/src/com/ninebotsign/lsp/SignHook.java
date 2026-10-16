@@ -1642,7 +1642,7 @@ public class SignHook implements IXposedHookLoadPackage {
                 return null;
             }
             String[] keys = {"signEnabled", "vehicleImage", "vehicleImagePath",
-                    "venergy", "dashFix", "openDash"};
+                    "venergy", "vnitro", "dashFix", "openDash"};
             Map<String, String> m = new java.util.LinkedHashMap<String, String>();
             for (int i = 0; i < keys.length; i++) {
                 String v = p.getString(keys[i], "");
@@ -2601,9 +2601,48 @@ public class SignHook implements IXposedHookLoadPackage {
     }
 
     /**
+     * 读两个档位数据块（各 32 字节），用来核对氮气位到底写进去没有。
+     * 回调会被 vehicleCallback 打成 hex，offset 28 那两字节就是 gear_nitro_speed。
+     */
+    static boolean readGearData() {
+        boolean a = sendVehicleCmd("rGearData1", null);
+        boolean b = sendVehicleCmd("rGearData2", null);
+        return a || b;
+    }
+
+    /**
+     * 氮气加速（2026-10-16 用户：「你看看能不能加一个氮气加速」）。
+     *
+     * <p>数据来源＝旧版 E300P 配置包（`steeldustE300P(1).zip`，默认 IV 就能解）：
+     * <ul>
+     *   <li>`device_gear_default.nb` 的 extra_str 里写死了字段布局：
+     *       `"gear_nitro_speed":"28, 2, 1, 0"` —— 档位数据块 offset 28、2 字节、默认 1；</li>
+     *   <li>`device_ui_gear_m1.nb` / `m2.nb` 里这一项是
+     *       `type=gear_cache_switch`，`value = rGearData1 parse "toBoolean, 28, 2, != 0"`，
+     *       `on → setGearNitroSpeed data 1`、`off → setGearNitroSpeed data 0`；</li>
+     *   <li>命令表：`setGearNitroSpeed` = mcu writeNR s_index 48（S 档/m1），
+     *       `setGearNitroSpeed2` = mcu writeNR s_index 72（二档/m2）。</li>
+     * </ul>
+     * 所以「开氮气加速」＝把这两个字段写成 1（小端两字节），关＝写成 0。
+     * 本机（车号 14101）的 device_commands.nb 里这两条命令都在，说明车端支持这套命令。
+     */
+    static boolean setNitroSpeed(final int on) {
+        if (connectedVehicle() == null) {
+            log("车控：没有已连接的车，改不了氮气加速");
+            return false;
+        }
+        byte[] v = new byte[] { (byte) (on & 0xFF), (byte) ((on >> 8) & 0xFF) };
+        boolean a = sendVehicleCmd("setGearNitroSpeed", v);
+        boolean b = sendVehicleCmd("setGearNitroSpeed2", v);
+        log("车控：氮气加速=" + on + "（S档 " + a + " / 二档 " + b + "）");
+        readGearData();
+        return a || b;
+    }
+
+    /**
      * 配置里的应急发送通道：`vcmd=setFunBool:2,0`（写）或 `vcmd=rFunBool`（读）；
-     * `venergy=0|1|2|off|weak|standard` 直接改动能回收。值一变就执行一次 ——
-     * 这样在没做界面之前也能手动验证发送链路。
+     * `venergy=0|1|2|off|weak|standard` 直接改动能回收；`vnitro=1|0` 开关氮气加速。
+     * 值一变就执行一次 —— 这样在没做界面之前也能手动验证发送链路。
      */
     static void startVehicleCmdWatch() {
         if (vcmdWatchStarted) {
@@ -2615,6 +2654,7 @@ public class SignHook implements IXposedHookLoadPackage {
             public void run() {
                 String last = "";
                 String lastE = "";
+                String lastN = "";
                 Object lastDev = null;
                 while (true) {
                     try {
@@ -2640,7 +2680,8 @@ public class SignHook implements IXposedHookLoadPackage {
                         if (devNow != null && devNow != lastDev) {
                             lastDev = devNow;
                             lastE = "";
-                            log("车控：车已连接，准备下发动能回收设置");
+                            lastN = "";
+                            log("车控：车已连接，准备下发动能回收/氮气加速设置");
                         }
                         if (e.length() > 0 && !e.equals(lastE)) {
                             lastE = e;
@@ -2656,6 +2697,19 @@ public class SignHook implements IXposedHookLoadPackage {
                                 setEnergyRecovery(mode);
                             }
                         }
+                        // 氮气加速：vnitro=1 开 / 0 关 / 空＝不管。值一变就下发一次。
+                        String n = c.get("vnitro");
+                        n = n == null ? "" : n.trim();
+                        if (n.length() > 0 && !n.equals(lastN)) {
+                            lastN = n;
+                            if ("1".equals(n) || "on".equalsIgnoreCase(n) || "true".equalsIgnoreCase(n)) {
+                                setNitroSpeed(1);
+                            } else if ("0".equals(n) || "off".equalsIgnoreCase(n) || "false".equalsIgnoreCase(n)) {
+                                setNitroSpeed(0);
+                            } else {
+                                log("车控：vnitro=" + n + " 不认识（只认 1/0）");
+                            }
+                        }
                     } catch (Throwable t2) {
                     }
                 }
@@ -2663,7 +2717,7 @@ public class SignHook implements IXposedHookLoadPackage {
         }, "NinebotSign-vcmd");
         t.setDaemon(true);
         t.start();
-        log("车控：应急发送通道已启动（vcmd=命令名:字节,字节 / venergy=0关|1弱|2标准）");
+        log("车控：应急发送通道已启动（vcmd=命令名:字节,字节 / venergy=0关|1弱|2标准 / vnitro=1开|0关）");
     }
 
     // =========================================================================
@@ -2697,7 +2751,7 @@ public class SignHook implements IXposedHookLoadPackage {
     /** 拉仪表界面的那两个调试 hook（finish 栈 + 页面 extra）只装一次 */
     static volatile boolean dashOpenHookDone = false;
     /** 上次写进去的文件长度 + 修改时间，用来判断源文件有没有换 */
-    static volatile long dashAppliedLen = -1L;
+    static volatile String dashAppliedSig = "";
     static volatile long dashAppliedAt = -1L;
 
     /** 界面上的「仪表修复」开关 */
@@ -2846,32 +2900,80 @@ public class SignHook implements IXposedHookLoadPackage {
         return out;
     }
 
-    /** 自定义仪表文件在哪：先看九号私有目录（root/MT 放的），再看手机上的几个公共路径 */
-    static File dashSource() {
+    /**
+     * 自定义 payload 在哪：九号私有目录 + 外部 files 目录 + 几个公共路径下的**所有 .nb**。
+     * 想换仪表就放 device_ui_dashboard.nb，想改设置页/别的页面就放对应名字的 .nb，
+     * 模块按同名写进 <车号>/code/。文件名必须和官方那份一样，App 才认。
+     */
+    static List<File> dashSources() {
+        ArrayList<File> out = new ArrayList<File>();
+        ArrayList<File> dirs = new ArrayList<File>();
         try {
             Context c = appCtx;
             if (c != null) {
-                File f = new File(c.getFilesDir(), DASH_NB);
-                if (f.isFile() && f.length() > 100) {
-                    return f;
-                }
-                f = new File(c.getFilesDir(), "ninebot-dashboard.nb");
-                if (f.isFile() && f.length() > 100) {
-                    return f;
+                dirs.add(c.getFilesDir());
+                File ext = c.getExternalFilesDir(null);
+                if (ext != null) {
+                    dirs.add(ext);
                 }
             }
         } catch (Throwable t) {
         }
         for (int i = 0; i < DASH_PICK_PATHS.length; i++) {
             try {
-                File f = new File(DASH_PICK_PATHS[i]);
-                if (f.isFile() && f.length() > 100) {
-                    return f;
+                File parent = new File(DASH_PICK_PATHS[i]).getParentFile();
+                if (parent != null && !dirs.contains(parent)) {
+                    dirs.add(parent);
                 }
             } catch (Throwable t) {
             }
         }
-        return null;
+        for (int i = 0; i < dirs.size(); i++) {
+            File[] fs = dirs.get(i).listFiles();
+            if (fs == null) {
+                continue;
+            }
+            for (int j = 0; j < fs.length; j++) {
+                File f = fs[j];
+                if (f.isFile() && f.length() > 100 && f.getName().endsWith(".nb") && !out.contains(f)) {
+                    out.add(f);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 源文件清单的指纹（名字:长度），一变就重投 */
+    static String dashSig() {
+        StringBuilder sb = new StringBuilder();
+        List<File> srcs = dashSources();
+        for (int i = 0; i < srcs.size(); i++) {
+            File f = srcs.get(i);
+            sb.append(f.getName()).append(':').append(f.length()).append(';');
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 目标被覆盖了没：九号同步云端配置时会把 <车号>/code/ 里的文件重新下载覆盖，
+     * 覆盖后自定义 payload 就没了。每轮只比长度，不一致就重投。
+     */
+    static boolean dashDrift() {
+        List<File> srcs = dashSources();
+        if (srcs.isEmpty()) {
+            return false;
+        }
+        List<File> dirs = dashCodeDirs();
+        for (int i = 0; i < srcs.size(); i++) {
+            File s = srcs.get(i);
+            for (int j = 0; j < dirs.size(); j++) {
+                File dst = new File(dirs.get(j), s.getName());
+                if (!dst.isFile() || dst.length() != s.length()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     static byte[] readAll(File f) throws Exception {
@@ -2892,50 +2994,52 @@ public class SignHook implements IXposedHookLoadPackage {
         }
     }
 
-    /** 把自定义仪表文件写进 <车号>/code/device_ui_dashboard.nb（明文，靠 mCheckSign=false 放行） */
+    /** 把自定义 payload 按同名写进 <车号>/code/（明文靠 mCheckSign=false 放行） */
     static boolean deployDashboard(String why) {
-        File src = dashSource();
-        if (src == null) {
-            log("仪表修复：没找到自定义仪表文件（放到 " + DASH_PICK_PATHS[0] + " 就行）");
+        List<File> srcs = dashSources();
+        if (srcs.isEmpty()) {
+            log("仪表修复：没找到自定义文件（把 *.nb 放到 " + DASH_PICK_PATHS[0] + " 那一层就行）");
             return false;
         }
-        try {
-            byte[] data = readAll(src);
-            List<File> dirs = dashCodeDirs();
-            if (dirs.isEmpty()) {
-                log("仪表修复：还没有 dynamic_config_new/<车号>/code 目录（车没连过蓝牙？）");
-                return false;
-            }
-            int n = 0;
-            for (int i = 0; i < dirs.size(); i++) {
-                File dst = new File(dirs.get(i), DASH_NB);
-                if (dst.isFile() && dst.length() == data.length) {
-                    continue;
-                }
-                FileOutputStream o = new FileOutputStream(dst);
-                try {
-                    o.write(data);
-                    o.flush();
-                } finally {
-                    try {
-                        o.close();
-                    } catch (Throwable t) {
+        List<File> dirs = dashCodeDirs();
+        if (dirs.isEmpty()) {
+            log("仪表修复：还没有 dynamic_config_new/<车号>/code 目录（车没连过蓝牙？）");
+            return false;
+        }
+        int n = 0;
+        for (int s = 0; s < srcs.size(); s++) {
+            File src = srcs.get(s);
+            try {
+                byte[] data = readAll(src);
+                for (int i = 0; i < dirs.size(); i++) {
+                    File dst = new File(dirs.get(i), src.getName());
+                    if (dst.isFile() && dst.length() == data.length) {
+                        continue;
                     }
+                    FileOutputStream o = new FileOutputStream(dst);
+                    try {
+                        o.write(data);
+                        o.flush();
+                    } finally {
+                        try {
+                            o.close();
+                        } catch (Throwable t) {
+                        }
+                    }
+                    n++;
+                    log("仪表修复：" + why + " → 已写入 " + dst.getAbsolutePath()
+                            + "（" + data.length + " 字节）");
                 }
-                n++;
-                log("仪表修复：" + why + " → 已写入 " + dst.getAbsolutePath()
-                        + "（" + data.length + " 字节）");
+            } catch (Throwable t) {
+                log("仪表修复：写 " + src.getName() + " 失败 " + t);
             }
-            dashAppliedLen = data.length;
-            dashAppliedAt = System.currentTimeMillis();
-            if (n == 0) {
-                log("仪表修复：" + why + " → 目录里已经是这份文件了，不重复写");
-            }
-            return true;
-        } catch (Throwable t) {
-            log("仪表修复：写失败 " + t);
-            return false;
         }
+        dashAppliedSig = dashSig();
+        dashAppliedAt = System.currentTimeMillis();
+        if (n == 0) {
+            log("仪表修复：" + why + " → 目录里已经是这些文件了，不重复写");
+        }
+        return true;
     }
 
     /**
@@ -3152,9 +3256,10 @@ public class SignHook implements IXposedHookLoadPackage {
                             last = false;
                             log("仪表修复：开关已关闭");
                         } else if (on) {
-                            File src = dashSource();
-                            if (src != null && src.length() != dashAppliedLen) {
+                            if (!dashSig().equals(dashAppliedSig)) {
                                 deployDashboard("源文件变了");
+                            } else if (dashDrift()) {
+                                deployDashboard("被九号覆盖了，重投");
                             }
                         }
                         // openDash：界面上「打开仪表盘」写的时间戳请求（模块 SharedPreferences）

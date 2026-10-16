@@ -24,8 +24,6 @@ import android.view.ViewGroup;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -69,7 +67,7 @@ public class SettingsActivity extends Activity {
     private static final int RED = 0xFFE64340;
 
     /** 版本号（与 AndroidManifest 的 versionName 保持一致） */
-    private static final String VER = "2.1";
+    private static final String VER = "2.4";
 
     /** 项目主页 */
     private static final String REPO = "https://github.com/qwe2251518/ninebot-sign-lsp";
@@ -79,8 +77,19 @@ public class SettingsActivity extends Activity {
     private Switch signOn, vehOn;
     /** 仪表修复：跳过九号对仪表资源的签名校验，并把自定义仪表文件自动塞进九号目录 */
     private Switch dashOn;
-    /** 车控：动能回收三选一（关闭 off / 弱 weak / 标准 standard） */
-    private RadioGroup energyGroup;
+    /**
+     * 车控：动能回收开关（2026-10-16 用户：「改为显示开关」）。
+     * 开＝标准（rFunBool 低 2 位 = 2）／关＝关闭（= 0）。
+     */
+    private Switch energyOn;
+    /** 车控：氮气加速开关（开＝1 / 关＝0） */
+    private Switch nitroOn;
+    /**
+     * 这两个开关「这次被动过」的标记：没动过就按 conf 里原来的值原样带上，
+     * 一个从来没设过的（空值）就不干预车上的设置。
+     */
+    private boolean energyTouched = false;
+    private boolean nitroTouched = false;
     private EditText vehPath;
     private TextView vehStatus;
     private TextView confStatus;
@@ -367,47 +376,54 @@ public class SettingsActivity extends Activity {
         c3.addView(note("改完不用强停九号：注入进程每秒复查一次配置。"));
 
         // 车控（2026-10-15 22:3x 用户：「做一个关闭动能回收」）
-        // 云配置里动能回收就是 rFunBool 的低 2 位（0=关闭 1=弱 2=标准），所以这里三选一，
-        // 注入端读 venergy 后「读 rFunBool → 改低 2 位 → 写回」。
+        // 云配置里动能回收就是 rFunBool 的低 2 位（0=关闭 1=弱 2=标准），注入端读 venergy 后
+        // 「读 rFunBool → 改低 2 位 → 写回」。
+        // 2026-10-16 用户：「改为显示开关」——原来是「关闭/弱/标准/不管」四个单选框，
+        // 现在就是一个开关：开＝标准、关＝关闭；「弱」到九号 App 的「能量回收强度」里选。
         LinearLayout carC = section(root, "车控");
-        LinearLayout ebox = new LinearLayout(this);
-        ebox.setOrientation(LinearLayout.VERTICAL);
-        ebox.setPadding(dp(16), dp(12), dp(16), dp(12));
-        ebox.addView(label("动能回收", 15, TEXT));
-        TextView etip = label("选「关闭」＝把车上的 rFunBool 低 2 位清零写回（关闭 0 / 弱 1 / 标准 2）。"
-                + "改完点保存才下发，且车得连着蓝牙。", 12, SUB);
-        etip.setPadding(0, dp(2), 0, dp(6));
-        ebox.addView(etip);
-        TextView ewarn = label("不保证能用", 12, SUB);
-        ewarn.setPadding(0, dp(2), 0, dp(6));
-        ebox.addView(ewarn);
-        energyGroup = new RadioGroup(this);
-        energyGroup.setOrientation(RadioGroup.HORIZONTAL);
-        String[] etext = {"关闭", "弱", "标准", "不管"};
-        String[] eval = {"off", "weak", "standard", ""};
-        for (int i = 0; i < etext.length; i++) {
-            RadioButton rb = new RadioButton(this);
-            rb.setId(View.generateViewId());
-            rb.setText(etext[i]);
-            rb.setTag(eval[i]);
-            rb.setTextColor(TEXT);
-            energyGroup.addView(rb);
-        }
-        energyGroup.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
-            public void onCheckedChanged(RadioGroup g, int id) {
+        energyOn = mkSwitch();
+        energyOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
                 if (!loading) {
+                    energyTouched = true;
                     save(true);
                 }
             }
         });
-        ebox.addView(energyGroup);
-        carC.addView(ebox);
+        carC.addView(row(Glyph.INFO, "动能回收",
+                "开＝标准（把车上 rFunBool 的低 2 位写成 2）；关＝关闭（写成 0）。"
+                        + "想用「弱」就在九号 App 的「能量回收强度」里选。改完点保存才下发，且车得连着蓝牙。",
+                energyOn));
         carC.addView(note("车控命令只在车连着蓝牙时才发得出去；日志里找「车控：动能回收」。"));
+
+        // 氮气加速（2026-10-16 用户：「你看看能不能加一个氮气加速」）
+        // 旧版 E300P 配置包（steeldustE300P(1).zip）解出来的 device_ui_gear_m1/m2.nb 里，
+        // 「氮气加速」就是一个开关：value = rGearData1 的 offset 28 两字节（!=0 即开），
+        // on/off 分别发 setGearNitroSpeed data 1/0（二档是 setGearNitroSpeed2）。
+        // 本机车型（14101）的 device_commands.nb 里这两条命令都在，所以直接照发就行。
+        nitroOn = mkSwitch();
+        nitroOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
+                if (!loading) {
+                    nitroTouched = true;
+                    save(true);
+                }
+            }
+        });
+        carC.addView(divider());
+        carC.addView(row(Glyph.INFO, "氮气加速",
+                "开＝把两个档位数据块的 gear_nitro_speed 位（offset 28）写成 1，"
+                        + "关＝写 0。生效前提是车端 ESC 支持（命令表里有 setGearNitroSpeed），且车得连着蓝牙。",
+                nitroOn));
+        carC.addView(note("日志里找「车控：氮气加速」，随后会读一次 rGearData1/2 打出档位数据，"
+                + "offset 28 那两字节是 01 00 就是开、00 00 就是关。"));
 
         // 仪表修复（2026-10-16；酷安 feed/74301899）
         // 新版 App 给 /files/dynamic_config_new/<车号>/code 里的资源加了签名校验，校验不过就
         // 报 108 并重新下发「不显示时速」的仪表配置。开这个开关＝让校验直接放行，并把自定义
-        // 仪表文件自动拷进 <车号>/code/（模块就在九号进程里，写出来的文件属主天然正确）。
+        // 页面文件（*.nb，仪表盘 device_ui_dashboard.nb、设置页 device_ui_settings.nb……）
+        // 按同名自动拷进 <车号>/code/（模块就在九号进程里，写出来的文件属主天然正确）；
+        // 九号同步云端配置把文件覆盖回去后，模块下一轮会再投一次。
         LinearLayout dashC = section(root, "仪表");
         dashOn = mkSwitch();
         dashOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
@@ -418,7 +434,7 @@ public class SettingsActivity extends Activity {
             }
         });
         dashC.addView(row(Glyph.INFO, "修复仪表不显示时速",
-                "跳过九号对仪表资源的签名校验，并把自定义仪表文件自动塞进九号目录", dashOn));
+                "跳过九号对页面资源的签名校验，并把自定义页面文件（*.nb：仪表盘、设置页等）按同名自动塞进九号目录", dashOn));
         dashC.addView(divider());
         // 「打开仪表盘」（2026-10-16 用户：「加一个按钮进软件就行了」）
         // 仪表页 Activity 没导出（adb am start 报 SecurityException），只有九号进程自己起得来，
@@ -510,14 +526,19 @@ public class SettingsActivity extends Activity {
         if (dashOn != null) {
             dashOn.setChecked("1".equals(p.getString("dashFix", "0")));
         }
-        // 动能回收：把存的那档勾回来（默认「不管」）
+        // 动能回收开关：conf 里有值（0/off＝关，1/weak＝弱，2/standard＝标准）就按它显示；
+        // 空＝从来没设过，开关停在关、并且不往 conf 里写（不干预车上原来的设置）。
         String ev = p.getString("venergy", "");
-        for (int i = 0; i < energyGroup.getChildCount(); i++) {
-            View v = energyGroup.getChildAt(i);
-            if (ev.equals(String.valueOf(v.getTag()))) {
-                ((RadioButton) v).setChecked(true);
-            }
+        if (energyOn != null) {
+            energyOn.setChecked(ev.length() > 0 && !"0".equals(ev) && !"off".equals(ev));
         }
+        energyTouched = false;
+        // 氮气加速开关：1 开 / 0 关 / 空＝没设过
+        String nv = p.getString("vnitro", "");
+        if (nitroOn != null) {
+            nitroOn.setChecked("1".equals(nv));
+        }
+        nitroTouched = false;
         loading = false;
         updateVehStatus();
     }
@@ -598,21 +619,19 @@ public class SettingsActivity extends Activity {
         m.put("vehicleImagePath", or(vehPath.getText().toString().trim(), "vehicle.png"));
         // 相册选过的图：戳（长度-修改时间）存在 prefs 里，每次保存原样带上，注入进程按戳取图
         m.put("vehicleImageStamp", sp().getString("vehicleImageStamp", ""));
-        // 动能回收：只有选了「关闭/弱/标准」才带这一项，选「不管」时配置里不出现 venergy
-        String eVal = "";
-        if (energyGroup != null) {
-            int cid = energyGroup.getCheckedRadioButtonId();
-            View cv = cid < 0 ? null : energyGroup.findViewById(cid);
-            if (cv != null) {
-                eVal = String.valueOf(cv.getTag());
-            }
+        // 动能回收开关：这次动过才写（开＝标准 2 / 关＝关闭 0）；没动过就把上次的值原样带上，
+        // 从来没设过（空）时也写空值，免得注入端按旧档往下发。
+        String eVal = sp().getString("venergy", "");
+        if (energyTouched && energyOn != null) {
+            eVal = energyOn.isChecked() ? "2" : "0";
         }
-        if (eVal.length() > 0) {
-            m.put("venergy", eVal);
-        } else {
-            // 选「不管」时也写空值：把上次存的档清掉，免得注入端还按旧档下发
-            m.put("venergy", "");
+        m.put("venergy", eVal == null ? "" : eVal);
+        // 氮气加速开关：同样动过才写（开＝1 / 关＝0）
+        String nVal = sp().getString("vnitro", "");
+        if (nitroTouched && nitroOn != null) {
+            nVal = nitroOn.isChecked() ? "1" : "0";
         }
+        m.put("vnitro", nVal == null ? "" : nVal);
         // 仪表修复开关
         m.put("dashFix", dashOn != null && dashOn.isChecked() ? "1" : "0");
         // 「打开仪表盘」的一次性请求：带着它一起保存，界面每次整份重写时才不会把它抹掉。
