@@ -62,7 +62,10 @@ dashFix=0
   [PASS] 注入端往 <车号>/code 里写 device_ui_dashboard.nb
   [PASS] ConfProvider 的 KEYS 带上了 dashFix
   [PASS] ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）
-  [PASS] 版本号已升到 2.6
+  [PASS] 版本号已升到 2.7
+  [PASS] 「仪表」卡片排在「九号出行页面（显示开关）」前面
+  [PASS] 显示开关那一段注了「开启「修复仪表不显示时速」开关后生效」
+  [PASS] 显示开关卡片里那段长说明（「这两个开关只换九号出行的页面文件」）已删掉
 
 -- 9c. 「打开仪表盘」按钮：写 openDash=1 → 注入端拉起并复位 --
   [PASS] 设置界面有「打开仪表盘」按钮
@@ -119,4 +122,4 @@ dashFix=0
   [PASS] 注入端车图开关走 conf()（不再只读 ninebot-sign.conf 文件）
   [PASS] 注入端从内容提供者把图取回来
   [PASS] 模块日志同时写进 logcat（adb logcat -s NinebotSign 直接看）
-== 结果：PASS=81 FAIL=0 ==
+== 结果：PASS=84 FAIL=0 ==

@@ -67,7 +67,7 @@ public class SettingsActivity extends Activity {
     private static final int RED = 0xFFE64340;
 
     /** 版本号（与 AndroidManifest 的 versionName 保持一致） */
-    private static final String VER = "2.6";
+    private static final String VER = "2.7";
 
     /** 项目主页 */
     private static final String REPO = "https://github.com/qwe2251518/ninebot-sign-lsp";
@@ -375,6 +375,36 @@ public class SettingsActivity extends Activity {
         c3.addView(confStatus);
         c3.addView(note("改完不用强停九号：注入进程每秒复查一次配置。"));
 
+        // 仪表修复（2026-10-16；酷安 feed/74301899）—— 放在「显示开关」前面：显示开关要靠它才生效
+        // 新版 App 给 /files/dynamic_config_new/<车号>/code 里的资源加了签名校验，校验不过就
+        // 报 108 并重新下发「不显示时速」的仪表配置。开这个开关＝让校验直接放行，并把自定义
+        // 页面文件（*.nb，仪表盘 device_ui_dashboard.nb、设置页 device_ui_settings.nb……）
+        // 按同名自动拷进 <车号>/code/（模块就在九号进程里，写出来的文件属主天然正确）；
+        // 九号同步云端配置把文件覆盖回去后，模块下一轮会再投一次。
+        LinearLayout dashC = section(root, "仪表");
+        dashOn = mkSwitch();
+        dashOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
+                if (!loading) {
+                    save(true);
+                }
+            }
+        });
+        dashC.addView(row(Glyph.INFO, "修复仪表不显示时速",
+                "跳过九号对页面资源的签名校验，并把自定义页面文件（*.nb：仪表盘、设置页等）按同名自动塞进九号目录", dashOn));
+        dashC.addView(divider());
+        // 「打开仪表盘」（2026-10-16 用户：「加一个按钮进软件就行了」）
+        // 仪表页 Activity 没导出（adb am start 报 SecurityException），只有九号进程自己起得来，
+        // 所以按钮不直接跳转：往模块 prefs 写一个「当前时间戳」请求（openDash），界面整份重写
+        // conf 时经 ConfProvider 把它带出去，注入进程轮询到时间戳新鲜就打开页面并复位。
+        TextView dashOpen = mkButton("打开仪表盘（在手机上）", TINT, ACCENT, true);
+        dashOpen.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                openDashboardOnce();
+            }
+        });
+        dashC.addView(dashOpen);
+
         // 显示开关（2026-10-15 用户：「做一个关闭动能回收」；2026-10-16 用户澄清：
         //   「不是 开关是显示开关 关闭后九号出行就不会显示关闭按钮 开启同理」）
         // 做法：不给车发命令，而是换一份九号设置页 payload 投进 <车号>/code/：
@@ -383,6 +413,7 @@ public class SettingsActivity extends Activity {
         // 真正下发命令的是九号 App 自己（点「关闭」/点氮气开关时它发 setFunBool / setGearNitroSpeed），
         // 模块只负责把那一项“露”出来；关掉开关就投回官方那份。
         LinearLayout pageC = section(root, "九号出行页面（显示开关）");
+        pageC.addView(note("开启「修复仪表不显示时速」开关后生效"));
         energyOn = mkSwitch();
         energyOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(CompoundButton v, boolean checked) {
@@ -414,39 +445,6 @@ public class SettingsActivity extends Activity {
                 "开＝九号 App 设置页的列表里多一项「氮气加速」开关（点它由九号自己下发 setGearNitroSpeed）；"
                         + "关＝那一项不显示，恢复官方页面。",
                 nitroOn));
-        pageC.addView(note("这两个开关只换九号出行的页面文件（device_ui_settings.nb），模块自动投递、"
-                + "被云端配置覆盖后会自动重投；改完重进九号的设置页就能看到。"
-                + "前提：上面「仪表」里的「修复仪表不显示时速」是开着的（它才让九号接受自定义页面文件）。"));
-
-        // 仪表修复（2026-10-16；酷安 feed/74301899）
-        // 新版 App 给 /files/dynamic_config_new/<车号>/code 里的资源加了签名校验，校验不过就
-        // 报 108 并重新下发「不显示时速」的仪表配置。开这个开关＝让校验直接放行，并把自定义
-        // 页面文件（*.nb，仪表盘 device_ui_dashboard.nb、设置页 device_ui_settings.nb……）
-        // 按同名自动拷进 <车号>/code/（模块就在九号进程里，写出来的文件属主天然正确）；
-        // 九号同步云端配置把文件覆盖回去后，模块下一轮会再投一次。
-        LinearLayout dashC = section(root, "仪表");
-        dashOn = mkSwitch();
-        dashOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(CompoundButton v, boolean checked) {
-                if (!loading) {
-                    save(true);
-                }
-            }
-        });
-        dashC.addView(row(Glyph.INFO, "修复仪表不显示时速",
-                "跳过九号对页面资源的签名校验，并把自定义页面文件（*.nb：仪表盘、设置页等）按同名自动塞进九号目录", dashOn));
-        dashC.addView(divider());
-        // 「打开仪表盘」（2026-10-16 用户：「加一个按钮进软件就行了」）
-        // 仪表页 Activity 没导出（adb am start 报 SecurityException），只有九号进程自己起得来，
-        // 所以按钮不直接跳转：往模块 prefs 写一个「当前时间戳」请求（openDash），界面整份重写
-        // conf 时经 ConfProvider 把它带出去，注入进程轮询到时间戳新鲜就打开页面并复位。
-        TextView dashOpen = mkButton("打开仪表盘（在手机上）", TINT, ACCENT, true);
-        dashOpen.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                openDashboardOnce();
-            }
-        });
-        dashC.addView(dashOpen);
 
         // 关于
         LinearLayout c4 = section(root, "关于");

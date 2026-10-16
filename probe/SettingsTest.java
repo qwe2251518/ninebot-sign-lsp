@@ -270,9 +270,20 @@ public class SettingsTest {
         check("ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）",
                 cpSrcDash != null && cpSrcDash.contains("\"openDash\""), null);
         String mfSrc = slurp("module/AndroidManifest.xml");
-        check("版本号已升到 2.6",
-                mfSrc != null && mfSrc.contains("versionName=\"2.6\"")
-                        && mfSrc.contains("versionCode=\"260\""), null);
+        check("版本号已升到 2.7",
+                mfSrc != null && mfSrc.contains("versionName=\"2.7\"")
+                        && mfSrc.contains("versionCode=\"270\""), null);
+        {
+            String setSrc0 = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");
+            int iDash = setSrc0 == null ? -1 : setSrc0.indexOf("section(root, \"仪表\")");
+            int iPage = setSrc0 == null ? -1 : setSrc0.indexOf("section(root, \"九号出行页面（显示开关）\")");
+            check("「仪表」卡片排在「九号出行页面（显示开关）」前面",
+                    iDash >= 0 && iPage >= 0 && iDash < iPage, null);
+            check("显示开关那一段注了「开启「修复仪表不显示时速」开关后生效」",
+                    setSrc0 != null && setSrc0.contains("开启「修复仪表不显示时速」开关后生效"), null);
+            check("显示开关卡片里那段长说明（「这两个开关只换九号出行的页面文件」）已删掉",
+                    setSrc0 != null && !setSrc0.contains("这两个开关只换九号出行的页面文件"), null);
+        }
         say("");
         say("-- 9c. 「打开仪表盘」按钮：写 openDash=1 → 注入端拉起并复位 --");
         String setSrc = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");
