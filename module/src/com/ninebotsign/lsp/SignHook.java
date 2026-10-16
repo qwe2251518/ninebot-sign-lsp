@@ -3335,7 +3335,9 @@ public class SignHook implements IXposedHookLoadPackage {
                                         return;
                                     }
                                     String cn = p.thisObject.getClass().getName();
-                                    if (!cn.contains("DynamicPage") && !cn.contains("Dashboard")) {
+                                    // 九号这些动态页（DynamicListActivity 车辆设置页、DynamicPage*、
+                                    // DashboardActivity）都带着 device_tag，看到就记下来当车架号缓存
+                                    if (!cn.contains("Dynamic") && !cn.contains("Dashboard")) {
                                         return;
                                     }
                                     android.content.Intent in = ((android.app.Activity) p.thisObject).getIntent();
@@ -3344,6 +3346,14 @@ public class SignHook implements IXposedHookLoadPackage {
                                             + " config_name=" + (b == null ? null : b.getString("config_name"))
                                             + " device_tag=" + (b == null ? null : b.getString("device_tag"))
                                             + " device_server_id=" + (b == null ? -1 : b.getInt("device_server_id", -1)));
+                                    // 只要看到九号自己带着车架号进动态页，就记下来：
+                                    // 别的账号/冷启动时 DeviceManager 的 Bean 可能是空的，有这份缓存才拉得起仪表盘
+                                    if (b != null) {
+                                        String st = b.getString("device_tag");
+                                        if (st != null && st.length() > 0) {
+                                            writeVtag(st, b.getInt("device_server_id", 0));
+                                        }
+                                    }
                                 } catch (Throwable ignored) {
                                 }
                             }
@@ -3357,9 +3367,57 @@ public class SignHook implements IXposedHookLoadPackage {
                 log("仪表修复：拿不到 App 上下文，拉不起仪表界面");
                 return;
             }
-            ClassLoader cl = c.getClassLoader();
-            Object bean = null;
+            String[] rt = resolveVtag();
+            if (rt[0].length() == 0) {
+                // 九号刚起来那会儿设备列表还没拉回来（授权/家庭账号更慢），Bean 是空的。
+                // 实测这时候硬开＝一片空白，CommonDynamicPageActivity.initView 立刻 finish()，
+                // 用户只看到「闪一下就回去了」。所以这里等它十来秒，等不到就干脆不开。
+                log("仪表修复：还没拿到车架号（九号设备列表没加载完），等它 12 秒再开");
+                for (int i = 0; i < 10 && rt[0].length() == 0; i++) {
+                    try {
+                        Thread.sleep(1200L);
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
+                    rt = resolveVtag();
+                }
+            }
+            if (rt[0].length() == 0) {
+                log("仪表修复：还是拿不到车架号，这次不开仪表盘"
+                        + "（先在九号里进一次车辆页，让 App 把设备列表拉出来，再点一次「打开仪表盘」）");
+                toast("九号还没加载完车辆信息，请先进一次车辆页，再点「打开仪表盘」");
+                return;
+            }
+            int vt = 0;
             try {
+                vt = Integer.parseInt(rt[1]);
+            } catch (Throwable ignored) {
+            }
+            android.content.Intent it = new android.content.Intent();
+            it.setClassName("cn.ninebot.ninebot", "cn.ninebot.device.dynamic.sub.DashboardActivity");
+            it.putExtra("device_server_id", vt);
+            it.putExtra("device_tag", rt[0]);
+            it.putExtra("config_name", "device_ui_dashboard");
+            it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(it);
+            log("仪表修复：已强制打开仪表界面（device_tag=" + rt[0] + ", vehicleType=" + vt + "）");
+        } catch (Throwable t) {
+            log("仪表修复：拉仪表界面失败 " + t);
+        }
+    }
+
+    /**
+     * 取「车架号 + 车型」，能取到就顺手落盘。
+     *
+     * <p>返回 {tag, vehicleType}；都没有就是 {"", "0"}。先问 DeviceManager 的 Bean，
+     * 拿不到用上次落盘的那份（很多用户是授权账号，Bean 可能一直取不到）。
+     */
+    static String[] resolveVtag() {
+        Object bean = null;
+        try {
+            Context c = appCtx;
+            ClassLoader cl = c == null ? null : c.getClassLoader();
+            if (cl != null) {
                 Class<?> dm = cl.loadClass("cn.ninebot.device.DeviceManager");
                 bean = staticField(dm, "currentDeviceBean");
                 if (bean == null) {
@@ -3368,42 +3426,95 @@ public class SignHook implements IXposedHookLoadPackage {
                         bean = ((java.util.List) list).get(0);
                     }
                 }
-            } catch (Throwable t) {
-                log("仪表修复：取当前设备失败 " + t);
             }
-            int vt = 0;
-            String tag = "";
-            if (bean != null) {
-                try {
-                    Object v = bean.getClass().getMethod("getVehicleType").invoke(bean);
-                    if (v instanceof Integer) {
-                        vt = (Integer) v;
-                    }
-                } catch (Throwable ignored) {
-                }
-                try {
-                    Object w = bean.getClass().getMethod("getWnumber").invoke(bean);
-                    if (w instanceof String) {
-                        tag = (String) w;
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-            if (tag.length() == 0) {
-                log("仪表修复：没拿到 device_tag（车架号），仪表界面会自己 finish()");
-            }
-            android.content.Intent it = new android.content.Intent();
-            it.setClassName("cn.ninebot.ninebot", "cn.ninebot.device.dynamic.sub.DashboardActivity");
-            it.putExtra("device_server_id", vt);
-            it.putExtra("device_tag", tag);
-            it.putExtra("config_name", "device_ui_dashboard");
-            it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            c.startActivity(it);
-            log("仪表修复：已强制打开仪表界面（device_tag=" + tag + ", vehicleType=" + vt + "）");
         } catch (Throwable t) {
-            log("仪表修复：拉仪表界面失败 " + t);
+            log("仪表修复：取当前设备失败 " + t);
+        }
+        int vt = 0;
+        String tag = "";
+        if (bean != null) {
+            try {
+                Object v = bean.getClass().getMethod("getVehicleType").invoke(bean);
+                if (v instanceof Integer) {
+                    vt = (Integer) v;
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                Object w = bean.getClass().getMethod("getWnumber").invoke(bean);
+                if (w instanceof String) {
+                    tag = (String) w;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (tag != null && tag.length() > 0) {
+            writeVtag(tag, vt);
+            return new String[]{tag, String.valueOf(vt)};
+        }
+        String[] cached = readVtag();
+        if (cached != null) {
+            log("仪表修复：设备列表还没好，用上次记下的车架号 " + cached[0]);
+            return cached;
+        }
+        return new String[]{"", "0"};
+    }
+
+    /** 车架号缓存文件（放在九号那份外部目录里，注入进程和模块自己都读写得到） */
+    static File vtagFile() {
+        File dir = dataDir();
+        return dir == null ? null : new File(dir, "ninebot-sign.vtag");
+    }
+
+    /** 读缓存，格式两行：车架号 / 车型。没有就 null */
+    static String[] readVtag() {
+        try {
+            File f = vtagFile();
+            if (f == null || !f.exists()) {
+                return null;
+            }
+            BufferedReader r = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            String tag = r.readLine();
+            String vt = r.readLine();
+            r.close();
+            if (tag == null) {
+                return null;
+            }
+            tag = tag.trim();
+            if (tag.length() == 0) {
+                return null;
+            }
+            return new String[]{tag, vt == null ? "0" : vt.trim()};
+        } catch (Throwable t) {
+            return null;
         }
     }
+
+    /** 写缓存；值没变就不写，免得巡检线程每 2 秒重写一次 */
+    static void writeVtag(String tag, int vt) {
+        try {
+            if (tag == null || tag.length() == 0) {
+                return;
+            }
+            String[] old = readVtag();
+            if (old != null && tag.equals(old[0]) && String.valueOf(vt).equals(old[1])) {
+                return;
+            }
+            File f = vtagFile();
+            if (f == null) {
+                return;
+            }
+            FileOutputStream fo = new FileOutputStream(f, false);
+            fo.write((tag + "\n" + vt + "\n").getBytes("UTF-8"));
+            fo.close();
+            log("仪表修复：记下车架号 " + tag + "（车型 " + vt + "）");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 往桌面上丢一句提示（注入进程在九号里跑，Toast 用 App 自己的上下文弹） */
+    // 已有的 toast(String) 在文件末尾（杂项那一节），这里不再重复定义
 
     /** 读宿主的静态字段（private 也读），读不到就 null */
     static Object staticField(Class<?> cls, String name) {

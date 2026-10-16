@@ -62,7 +62,7 @@ dashFix=0
   [PASS] 注入端往 <车号>/code 里写 device_ui_dashboard.nb
   [PASS] ConfProvider 的 KEYS 带上了 dashFix
   [PASS] ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）
-  [PASS] 版本号已升到 2.7
+  [PASS] 版本号已升到 2.8
   [PASS] 「仪表」卡片排在「九号出行页面（显示开关）」前面
   [PASS] 显示开关那一段注了「开启「修复仪表不显示时速」开关后生效」
   [PASS] 显示开关卡片里那段长说明（「这两个开关只换九号出行的页面文件」）已删掉
@@ -122,4 +122,14 @@ dashFix=0
   [PASS] 注入端车图开关走 conf()（不再只读 ninebot-sign.conf 文件）
   [PASS] 注入端从内容提供者把图取回来
   [PASS] 模块日志同时写进 logcat（adb logcat -s NinebotSign 直接看）
-== 结果：PASS=84 FAIL=0 ==
+
+-- 9h. 拉不起仪表盘时不再硬开（车架号缓存 + 等设备列表 + 提示）--
+  [PASS] 注入端有车架号缓存文件 ninebot-sign.vtag
+  [PASS] 注入端有读缓存 readVtag()
+  [PASS] 注入端有写缓存 writeVtag()
+  [PASS] 注入端把「取车架号」抽成 resolveVtag()（Bean 取不到就用缓存）
+  [PASS] 九号自己进动态页时把车架号记下来
+  [PASS] 拿不到车架号时先等设备列表（12 秒 × 1.2 秒重试）
+  [PASS] 等不到就不开（不再出现空白页 + 立刻 finish）
+  [PASS] 等不到时给用户弹一句提示（toast）
+== 结果：PASS=92 FAIL=0 ==

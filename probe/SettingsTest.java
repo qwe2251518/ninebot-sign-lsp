@@ -270,9 +270,9 @@ public class SettingsTest {
         check("ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）",
                 cpSrcDash != null && cpSrcDash.contains("\"openDash\""), null);
         String mfSrc = slurp("module/AndroidManifest.xml");
-        check("版本号已升到 2.7",
-                mfSrc != null && mfSrc.contains("versionName=\"2.7\"")
-                        && mfSrc.contains("versionCode=\"270\""), null);
+        check("版本号已升到 2.8",
+                mfSrc != null && mfSrc.contains("versionName=\"2.8\"")
+                        && mfSrc.contains("versionCode=\"280\""), null);
         {
             String setSrc0 = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");
             int iDash = setSrc0 == null ? -1 : setSrc0.indexOf("section(root, \"仪表\")");
@@ -430,6 +430,26 @@ public class SettingsTest {
                 shSrc != null && shSrc.indexOf("vehicleFromProvider") >= 0, null);
         check("模块日志同时写进 logcat（adb logcat -s NinebotSign 直接看）",
                 shSrc != null && shSrc.indexOf("android.util.Log.i(\"NinebotSign\"") >= 0, null);
+        say("");
+        say("-- 9h. 拉不起仪表盘时不再硬开（车架号缓存 + 等设备列表 + 提示）--");
+        check("注入端有车架号缓存文件 ninebot-sign.vtag",
+                shSrc != null && shSrc.indexOf("ninebot-sign.vtag") >= 0, null);
+        check("注入端有读缓存 readVtag()", shSrc != null && shSrc.indexOf("static String[] readVtag()") >= 0, null);
+        check("注入端有写缓存 writeVtag()", shSrc != null && shSrc.indexOf("static void writeVtag(") >= 0, null);
+        check("注入端把「取车架号」抽成 resolveVtag()（Bean 取不到就用缓存）",
+                shSrc != null && shSrc.indexOf("static String[] resolveVtag()") >= 0
+                        && shSrc.indexOf("readVtag();") > shSrc.indexOf("static String[] resolveVtag()"), null);
+        check("九号自己进动态页时把车架号记下来",
+                shSrc != null && shSrc.indexOf("writeVtag(st, b.getInt(\"device_server_id\", 0))") >= 0, null);
+        check("拿不到车架号时先等设备列表（12 秒 × 1.2 秒重试）",
+                shSrc != null && shSrc.indexOf("Thread.sleep(1200L)") >= 0
+                        && shSrc.indexOf("还没拿到车架号（九号设备列表没加载完）") >= 0, null);
+        check("等不到就不开（不再出现空白页 + 立刻 finish）",
+                shSrc != null && shSrc.indexOf("还是拿不到车架号，这次不开仪表盘") >= 0
+                        && shSrc.indexOf("没拿到 device_tag（车架号），仪表界面会自己 finish()") < 0, null);
+        check("等不到时给用户弹一句提示（toast）",
+                shSrc != null && shSrc.indexOf("static void toast(") >= 0
+                        && shSrc.indexOf("toast(\"九号还没加载完车辆信息") >= 0, null);
         say("== 结果：PASS=" + pass + " FAIL=" + fail + " ==");
         try {
             java.io.OutputStream os = new java.io.FileOutputStream("probe/settings_report.txt");
