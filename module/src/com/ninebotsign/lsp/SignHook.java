@@ -1642,7 +1642,8 @@ public class SignHook implements IXposedHookLoadPackage {
                 return null;
             }
             String[] keys = {"signEnabled", "vehicleImage", "vehicleImagePath",
-                    "venergy", "vnitro", "dashFix", "openDash"};
+                    "venergy", "vnitro", "dashFix", "openDash",
+                    "showEnergyOff", "showNitro"};
             Map<String, String> m = new java.util.LinkedHashMap<String, String>();
             for (int i = 0; i < keys.length; i++) {
                 String v = p.getString(keys[i], "");
@@ -2943,14 +2944,88 @@ public class SignHook implements IXposedHookLoadPackage {
         return out;
     }
 
-    /** 源文件清单的指纹（名字:长度），一变就重投 */
+    /** 九号设置页文件名（模块按界面上的「显示开关」生成变体，同名写进 <车号>/code/） */
+    static final String SETTINGS_NB = "device_ui_settings.nb";
+
+    /**
+     * 设置页变体下标：bit0 = 在九号出行里显示「关闭」档，bit1 = 显示「氮气加速」项。
+     * 主人 2026-10-16：「不是 开关是显示开关 关闭后九号出行就不会显示关闭按钮 开启同理」
+     * —— 这两个开关只决定页面 payload 投哪一份，模块不再给车发命令。
+     */
+    static int settingsVariant() {
+        int i = 0;
+        if (confOn("showEnergyOff", false)) {
+            i |= 1;
+        }
+        if (confOn("showNitro", false)) {
+            i |= 2;
+        }
+        return i;
+    }
+
+    /** 界面管过设置页显示开关没：没管过就不碰九号那份文件，免得把用户自己放的 payload 顶掉 */
+    static boolean settingsManaged() {
+        try {
+            Map<String, String> c = conf();
+            return c.containsKey("showEnergyOff") || c.containsKey("showNitro");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 按显示开关解码出要投递的设置页 payload（Payloads 里内置的 4 个变体） */
+    static byte[] settingsPayload() {
+        try {
+            return android.util.Base64.decode(Payloads.SETTINGS_VARIANTS[settingsVariant()],
+                    android.util.Base64.DEFAULT);
+        } catch (Throwable t) {
+            log("仪表修复：设置页变体解码失败 " + t);
+            return null;
+        }
+    }
+
+    /** 把一个 payload 按给定文件名写进所有 <车号>/code/ 目标（长度一样就跳过），返回写入次数 */
+    static int writePayload(String name, byte[] data, String why) {
+        int n = 0;
+        List<File> dirs = dashCodeDirs();
+        for (int i = 0; i < dirs.size(); i++) {
+            File dst = new File(dirs.get(i), name);
+            try {
+                if (dst.isFile() && dst.length() == data.length) {
+                    continue;
+                }
+                FileOutputStream o = new FileOutputStream(dst);
+                try {
+                    o.write(data);
+                    o.flush();
+                } finally {
+                    try {
+                        o.close();
+                    } catch (Throwable t) {
+                    }
+                }
+                n++;
+                log("仪表修复：" + why + " → 已写入 " + dst.getAbsolutePath()
+                        + "（" + data.length + " 字节）");
+            } catch (Throwable t) {
+                log("仪表修复：写 " + name + " 失败 " + t);
+            }
+        }
+        return n;
+    }
+
+    /** 源文件清单的指纹（名字:长度）+ 设置页变体，一变就重投 */
     static String dashSig() {
         StringBuilder sb = new StringBuilder();
         List<File> srcs = dashSources();
         for (int i = 0; i < srcs.size(); i++) {
             File f = srcs.get(i);
+            if (SETTINGS_NB.equals(f.getName())) {
+                continue;
+            }
             sb.append(f.getName()).append(':').append(f.length()).append(';');
         }
+        sb.append("SET:").append(settingsManaged() ? settingsVariant() : -1).append(';');
         return sb.toString();
     }
 
@@ -2959,17 +3034,28 @@ public class SignHook implements IXposedHookLoadPackage {
      * 覆盖后自定义 payload 就没了。每轮只比长度，不一致就重投。
      */
     static boolean dashDrift() {
-        List<File> srcs = dashSources();
-        if (srcs.isEmpty()) {
-            return false;
-        }
         List<File> dirs = dashCodeDirs();
+        List<File> srcs = dashSources();
         for (int i = 0; i < srcs.size(); i++) {
             File s = srcs.get(i);
+            if (SETTINGS_NB.equals(s.getName())) {
+                continue;   // 这个文件由显示开关生成的变体负责，不看用户放的那份
+            }
             for (int j = 0; j < dirs.size(); j++) {
                 File dst = new File(dirs.get(j), s.getName());
                 if (!dst.isFile() || dst.length() != s.length()) {
                     return true;
+                }
+            }
+        }
+        if (settingsManaged()) {
+            byte[] set = settingsPayload();
+            if (set != null) {
+                for (int j = 0; j < dirs.size(); j++) {
+                    File dst = new File(dirs.get(j), SETTINGS_NB);
+                    if (!dst.isFile() || dst.length() != set.length) {
+                        return true;
+                    }
                 }
             }
         }
@@ -2996,47 +3082,40 @@ public class SignHook implements IXposedHookLoadPackage {
 
     /** 把自定义 payload 按同名写进 <车号>/code/（明文靠 mCheckSign=false 放行） */
     static boolean deployDashboard(String why) {
-        List<File> srcs = dashSources();
-        if (srcs.isEmpty()) {
-            log("仪表修复：没找到自定义文件（把 *.nb 放到 " + DASH_PICK_PATHS[0] + " 那一层就行）");
-            return false;
-        }
         List<File> dirs = dashCodeDirs();
         if (dirs.isEmpty()) {
             log("仪表修复：还没有 dynamic_config_new/<车号>/code 目录（车没连过蓝牙？）");
             return false;
         }
         int n = 0;
+        // 1) 设置页：按界面上两个「显示开关」投对应变体（官方 / +关闭档 / +氮气项 / 两者都加）
+        if (settingsManaged()) {
+            byte[] set = settingsPayload();
+            if (set != null) {
+                n += writePayload(SETTINGS_NB, set, why + "·设置页变体 s" + settingsVariant());
+            }
+        }
+        // 2) 用户自己放进来的 *.nb 按同名投（设置页那份交给上面的开关，跳过）
+        List<File> srcs = dashSources();
+        boolean any = n > 0;
         for (int s = 0; s < srcs.size(); s++) {
             File src = srcs.get(s);
+            if (SETTINGS_NB.equals(src.getName())) {
+                continue;
+            }
+            any = true;
             try {
-                byte[] data = readAll(src);
-                for (int i = 0; i < dirs.size(); i++) {
-                    File dst = new File(dirs.get(i), src.getName());
-                    if (dst.isFile() && dst.length() == data.length) {
-                        continue;
-                    }
-                    FileOutputStream o = new FileOutputStream(dst);
-                    try {
-                        o.write(data);
-                        o.flush();
-                    } finally {
-                        try {
-                            o.close();
-                        } catch (Throwable t) {
-                        }
-                    }
-                    n++;
-                    log("仪表修复：" + why + " → 已写入 " + dst.getAbsolutePath()
-                            + "（" + data.length + " 字节）");
-                }
+                n += writePayload(src.getName(), readAll(src), why);
             } catch (Throwable t) {
-                log("仪表修复：写 " + src.getName() + " 失败 " + t);
+                log("仪表修复：读 " + src.getName() + " 失败 " + t);
             }
         }
         dashAppliedSig = dashSig();
         dashAppliedAt = System.currentTimeMillis();
-        if (n == 0) {
+        if (!any) {
+            log("仪表修复：" + why + " → 没找到自定义文件（把 *.nb 放到 " + DASH_PICK_PATHS[0]
+                    + " 那一层，或者在设置界面打开「显示开关」）");
+        } else if (n == 0) {
             log("仪表修复：" + why + " → 目录里已经是这些文件了，不重复写");
         }
         return true;

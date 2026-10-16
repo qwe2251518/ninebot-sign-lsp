@@ -55,6 +55,17 @@ public final class ConfText {
         if (nv.length() > 0) {
             sb.append("vnitro=").append(nv).append('\n');
         }
+        // 显示开关（2026-10-16 用户：「不是 开关是显示开关 关闭后九号出行就不会显示关闭按钮 开启同理」）：
+        // 只决定九号出行**自己的设置页**里显不显示那一项，模块按 1/0 换一份 device_ui_settings payload
+        // 投进去（两个都关＝官方原版）。碰过界面才写这两行；不写＝模块完全不动九号那份页面文件。
+        String so = nz(m.get("showEnergyOff"));
+        if (so.length() > 0) {
+            sb.append("showEnergyOff=").append(on(so) ? "1" : "0").append('\n');
+        }
+        String sn = nz(m.get("showNitro"));
+        if (sn.length() > 0) {
+            sb.append("showNitro=").append(on(sn) ? "1" : "0").append('\n');
+        }
         // 仪表修复：打开后注入端让 DynamicConfigManager 的 mCheckSign 一直为 false
         // （跳过仪表资源的签名校验），并把自定义仪表文件拷进 <车号>/code/。0/1 都写。
         sb.append("dashFix=").append(on(m.get("dashFix")) ? "1" : "0").append('\n');

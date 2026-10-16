@@ -270,8 +270,9 @@ public class SettingsTest {
         check("ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）",
                 cpSrcDash != null && cpSrcDash.contains("\"openDash\""), null);
         String mfSrc = slurp("module/AndroidManifest.xml");
-        check("版本号已升到 2.1",
-                mfSrc != null && mfSrc.contains("versionName=\"2.1\""), null);
+        check("版本号已升到 2.5",
+                mfSrc != null && mfSrc.contains("versionName=\"2.5\"")
+                        && mfSrc.contains("versionCode=\"250\""), null);
         say("");
         say("-- 9c. 「打开仪表盘」按钮：写 openDash=1 → 注入端拉起并复位 --");
         String setSrc = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");
@@ -301,6 +302,56 @@ public class SettingsTest {
         mOd.put("openDash", "1700000000000");
         check("界面整份重写 conf 时会原样带上「打开仪表盘」请求（否则两点后就被抹掉）",
                 ConfText.build(mOd).contains("openDash=1700000000000"), null);
+        say("");
+        say("-- 9d. 显示开关 showEnergyOff / showNitro（2026-10-16 主人：「不是 开关是显示开关」） --");
+        // 这两个开关不往车上发命令，而是在注入端挑一份九号设置页 payload 投进去：
+        //   开 = 九号出行自己的设置页里多出「关闭」档 / 「氮气加速」项；关 = 投官方原版。
+        Map<String, String> msw = conf();
+        msw.put("showEnergyOff", "1");
+        msw.put("showNitro", "1");
+        String tsw = ConfText.build(msw);
+        check("两个显示开关都为开时写进配置",
+                "1".equals(parse(tsw).get("showenergyoff")) && "1".equals(parse(tsw).get("shownitro")), null);
+        Map<String, String> mswOff = conf();
+        mswOff.put("showEnergyOff", "0");
+        mswOff.put("showNitro", "0");
+        String tswOff = ConfText.build(mswOff);
+        check("开关是显式 1/0（关掉也写 0，不靠缺键）",
+                tswOff.contains("showEnergyOff=0") && tswOff.contains("showNitro=0"), null);
+        Map<String, String> msw0 = conf();
+        msw0.remove("showEnergyOff");
+        msw0.remove("showNitro");
+        check("没拨过开关就不写这两行（＝不碰九号的页面文件）",
+                !ConfText.build(msw0).contains("showEnergyOff")
+                        && !ConfText.build(msw0).contains("showNitro"), null);
+        check("ConfProvider 的 KEYS 带上了这两个显示开关",
+                cpSrcDash != null && cpSrcDash.contains("\"showEnergyOff\"")
+                        && cpSrcDash.contains("\"showNitro\""), null);
+        check("注入端按开关挑 payload 变体（settingsVariant / settingsManaged）",
+                hookSrc != null && hookSrc.contains("settingsVariant()")
+                        && hookSrc.contains("settingsManaged()"), null);
+        check("四份变体从 Payloads.SETTINGS_VARIANTS 里取",
+                hookSrc != null && hookSrc.contains("Payloads.SETTINGS_VARIANTS"), null);
+        check("注入端把 device_ui_settings.nb 也按同名投进 <车号>/code",
+                hookSrc != null && hookSrc.contains("SETTINGS_NB")
+                        && hookSrc.contains("writePayload(SETTINGS_NB"), null);
+        check("变体指纹带着显示开关（换了开关能认出来要重投）",
+                hookSrc != null && hookSrc.contains("\"SET:\""), null);
+        String paySrc = slurp("module/src/com/ninebotsign/lsp/Payloads.java");
+        check("Payloads.java 里四份变体齐全",
+                paySrc != null && paySrc.contains("SETTINGS_V0") && paySrc.contains("SETTINGS_V1")
+                        && paySrc.contains("SETTINGS_V2") && paySrc.contains("SETTINGS_V3"), null);
+        check("设置界面有「显示开关」这一节和两个开关",
+                setSrc != null && setSrc.contains("显示开关") && setSrc.contains("显示「关闭」档")
+                        && setSrc.contains("显示「氮气加速」") && setSrc.contains("showEnergyOff")
+                        && setSrc.contains("showNitro"), null);
+        check("界面里没有单选框了（v2.4 的 RadioGroup 已拆掉）",
+                setSrc != null && setSrc.indexOf("RadioGroup") < 0
+                        && setSrc.indexOf("RadioButton") < 0, null);
+        check("旧的 venergy / vnitro 只原样带着（应急手改通道），界面不再写它的值",
+                setSrc != null && setSrc.contains("sp().getString(\"venergy\"")
+                        && setSrc.contains("sp().getString(\"vnitro\"")
+                        && setSrc.indexOf("setEnergyRecovery") < 0, null);
         say("");
         say("-- 10. 设置界面不能碰 Xposed 类（2026-10-15 真机闪退的根因） --");
         Map<String, String> m13 = conf();

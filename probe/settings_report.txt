@@ -62,7 +62,7 @@ dashFix=0
   [PASS] 注入端往 <车号>/code 里写 device_ui_dashboard.nb
   [PASS] ConfProvider 的 KEYS 带上了 dashFix
   [PASS] ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）
-  [PASS] 版本号已升到 2.1
+  [PASS] 版本号已升到 2.5
 
 -- 9c. 「打开仪表盘」按钮：写 openDash=1 → 注入端拉起并复位 --
   [PASS] 设置界面有「打开仪表盘」按钮
@@ -74,6 +74,20 @@ dashFix=0
   [PASS] 闩锁记的是用掉的时间戳（同一个请求只进一次，再点一次按钮还能再进）
   [PASS] 没有请求时不写 openDash 行（不会凭空多出来）
   [PASS] 界面整份重写 conf 时会原样带上「打开仪表盘」请求（否则两点后就被抹掉）
+
+-- 9d. 显示开关 showEnergyOff / showNitro（2026-10-16 主人：「不是 开关是显示开关」） --
+  [PASS] 两个显示开关都为开时写进配置
+  [PASS] 开关是显式 1/0（关掉也写 0，不靠缺键）
+  [PASS] 没拨过开关就不写这两行（＝不碰九号的页面文件）
+  [PASS] ConfProvider 的 KEYS 带上了这两个显示开关
+  [PASS] 注入端按开关挑 payload 变体（settingsVariant / settingsManaged）
+  [PASS] 四份变体从 Payloads.SETTINGS_VARIANTS 里取
+  [PASS] 注入端把 device_ui_settings.nb 也按同名投进 <车号>/code
+  [PASS] 变体指纹带着显示开关（换了开关能认出来要重投）
+  [PASS] Payloads.java 里四份变体齐全
+  [PASS] 设置界面有「显示开关」这一节和两个开关
+  [PASS] 界面里没有单选框了（v2.4 的 RadioGroup 已拆掉）
+  [PASS] 旧的 venergy / vnitro 只原样带着（应急手改通道），界面不再写它的值
 
 -- 10. 设置界面不能碰 Xposed 类（2026-10-15 真机闪退的根因） --
   [PASS] SignHook.uiConfText 与 ConfText.build 结果一致（同一份逻辑）
@@ -105,4 +119,4 @@ dashFix=0
   [PASS] 注入端车图开关走 conf()（不再只读 ninebot-sign.conf 文件）
   [PASS] 注入端从内容提供者把图取回来
   [PASS] 模块日志同时写进 logcat（adb logcat -s NinebotSign 直接看）
-== 结果：PASS=69 FAIL=0 ==
+== 结果：PASS=81 FAIL=0 ==

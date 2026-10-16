@@ -65,7 +65,7 @@
   [PASS] 假路径 → 404   (http=404)
   [PASS] 假路径 → 判为路径不存在
     真路径: HTTP 200  code=-999  判定: 凭据被服务器拒绝（token 无效或不是这个接口认的格式）
-    原文: {"code":1,"msg":"系统错误","key":"response.system.error","t":1792083333440}
+    原文: {"code":1,"msg":"系统错误","key":"response.system.error","t":1792127740645}
   [PASS] 真路径 → HTTP 200（第七轮新增的请求头没有把请求弄坏）   (http=200)
   [PASS] 真路径 → 不是 404
   [PASS] 真路径 → 无 SSL/连接异常
