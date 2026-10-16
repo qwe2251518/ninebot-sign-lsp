@@ -67,7 +67,7 @@ public class SettingsActivity extends Activity {
     private static final int RED = 0xFFE64340;
 
     /** 版本号（与 AndroidManifest 的 versionName 保持一致） */
-    private static final String VER = "2.9";
+    private static final String VER = "2.10";
 
     /** 项目主页 */
     private static final String REPO = "https://github.com/qwe2251518/ninebot-sign-lsp";
@@ -394,7 +394,8 @@ public class SettingsActivity extends Activity {
                 "跳过九号对页面资源的签名校验，并把自定义页面文件（*.nb：仪表盘、设置页等）按同名自动塞进九号目录", dashOn));
         // 2026-10-16：别的机型装上去报「配置文件加载失败」——页面文件按机型 IV 加密，投别人的成品会解成乱码
         dashC.addView(note("页面文件按本机机型加密：模块先从九号官方页面反推本机 IV，再按本机 IV 加密后投递；"
-                + "反推不出来就不投（免得页面报「配置文件加载失败」）。"));
+                + "反推不出来、或者目录里那份本来就是别的机型加密的（页面空白 / 报「配置文件加载失败」），"
+                + "就换回官方那份，不硬投。"));
         dashC.addView(divider());
         // 「打开仪表盘」（2026-10-16 用户：「加一个按钮进软件就行了」）
         // 仪表页 Activity 没导出（adb am start 报 SecurityException），只有九号进程自己起得来，

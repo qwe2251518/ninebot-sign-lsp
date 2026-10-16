@@ -3178,6 +3178,8 @@ public class SignHook implements IXposedHookLoadPackage {
 
     private static byte[] nbIvCache = null;
     private static boolean nbIvTried = false;
+    /** 本机解不开、已跳过不投的源文件（别让它一直触发「漂移重投」） */
+    static final List<String> skippedSources = new ArrayList<String>();
     /** 本该写进目标的长度（名字 → 长度）：用户放的明文会被加密，长度和源文件不一样，得按这个比 */
     static final Map<String, Integer> payloadLen = new LinkedHashMap<String, Integer>();
     /**
@@ -3427,6 +3429,81 @@ public class SignHook implements IXposedHookLoadPackage {
         return n;
     }
 
+    /** 明文（或解出来的明文）是不是一份页面 JSON */
+    static boolean nbPlainOk(byte[] pt) {
+        try {
+            String s = new String(pt, "UTF-8").trim();
+            return s.startsWith("{") && s.endsWith("}");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 目标文件是不是「本机能解开的页面」：明文 JSON，或者用本机 IV 解出来是 { … } 的 JSON */
+    static boolean nbLoadable(File f) {
+        byte[] iv = nbIv();
+        if (iv == null || f == null || !f.isFile()) {
+            return false;
+        }
+        try {
+            byte[] raw = readAll(f);
+            String t = new String(raw, "UTF-8").trim();
+            if (t.startsWith("{")) {
+                return true;   // 明文也能渲染（九号解密失败会当明文用）
+            }
+            return nbPlainOk(aesCbc(Base64.decode(t, Base64.DEFAULT), iv, Cipher.DECRYPT_MODE));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 目标目录里那份「本机解不开」的页面文件（典型来源：旧版把按别的机型 IV 加密的成品投了进去）：
+     * 九号解不开就什么都渲染不出来——仪表页一片空白、设置页弹「配置文件加载失败」。
+     * 能拿到官方同名文件就塞回官方那份（官方文件本来就是本机 IV 的），拿不到就删掉让九号自己重下。
+     * badRaw 非空时只处理「跟它一模一样」的那份，免得误伤别处放好的文件。返回修好的目标数。
+     */
+    static int healBadTarget(String name, byte[] badRaw) {
+        if (nbIv() == null) {
+            return 0;   // 连本机 IV 都没推出来，判断不了好坏，别乱动人家的文件
+        }
+        List<File> dirs = dashCodeDirs();
+        if (dirs.isEmpty()) {
+            return 0;
+        }
+        byte[] badHead = badRaw == null ? null : head32(badRaw);
+        byte[] off = officialNb(name);
+        int fixed = 0;
+        for (int i = 0; i < dirs.size(); i++) {
+            File dst = new File(dirs.get(i), name);
+            try {
+                if (!dst.isFile()) {
+                    continue;
+                }
+                if (badHead != null && !(dst.length() == badRaw.length && sameHead(dst, badHead))) {
+                    continue;   // 不是我们刚才跳过的那份，别动
+                }
+                if (nbLoadable(dst)) {
+                    continue;   // 已经是本机能用的，别动
+                }
+                if (off != null) {
+                    writePayload(name, off, "还原官方页面（原来那份本机解不开）");
+                    fixed++;
+                } else if (dst.delete()) {
+                    log("仪表修复：" + name + " 在 " + dst.getAbsolutePath()
+                            + " 那份本机解不开、又找不到官方文件，已删掉让九号自己重下");
+                    fixed++;
+                }
+            } catch (Throwable t) {
+                log("仪表修复：修 " + name + " 出错 " + t);
+            }
+        }
+        if (fixed > 0) {
+            log("仪表修复：把 " + name + " 还原成官方页面（修好 " + fixed + " 处）——页面原来本机解不开，所以是空白/报加载失败");
+        }
+        return fixed;
+    }
+
     /** 源文件清单的指纹（名字:长度）+ 设置页变体，一变就重投 */
     static String dashSig() {
         StringBuilder sb = new StringBuilder();
@@ -3453,6 +3530,9 @@ public class SignHook implements IXposedHookLoadPackage {
             File s = srcs.get(i);
             if (SETTINGS_NB.equals(s.getName())) {
                 continue;   // 这个文件由显示开关生成的变体负责，不看用户放的那份
+            }
+            if (skippedSources.contains(s.getName())) {
+                continue;   // 本机解不开、明知投不了的那份，别一直触发重投
             }
             Integer want = payloadLen.get(s.getName());
             byte[] wh = payloadHead.get(s.getName());
@@ -3518,6 +3598,8 @@ public class SignHook implements IXposedHookLoadPackage {
         List<File> srcs = dashSources();
         boolean any = n > 0;
         int skip = 0;
+        skippedSources.clear();
+        List<byte[]> badRaws = new ArrayList<byte[]>();
         for (int s = 0; s < srcs.size(); s++) {
             File src = srcs.get(s);
             if (SETTINGS_NB.equals(src.getName())) {
@@ -3525,15 +3607,27 @@ public class SignHook implements IXposedHookLoadPackage {
             }
             any = true;
             try {
-                byte[] use = preparePayload(readAll(src), src.getName());
+                byte[] raw = readAll(src);
+                byte[] use = preparePayload(raw, src.getName());
                 if (use == null) {
                     skip++;
+                    skippedSources.add(src.getName());
+                    badRaws.add(raw);
                     continue;
                 }
                 n += writePayload(src.getName(), use, why);
             } catch (Throwable t) {
                 log("仪表修复：读 " + src.getName() + " 失败 " + t);
             }
+        }
+        // 3) 本机解不开的那份要是已经躺在目标目录里（旧版按别的机型 IV 投进去的成品），页面就再也渲染不出来：
+        //    仪表页一片空白、设置页弹「配置文件加载失败」。能拿到官方同名文件就塞回官方那份。
+        for (int i = 0; i < skippedSources.size(); i++) {
+            n += healBadTarget(skippedSources.get(i), badRaws.get(i));
+        }
+        if (!settingsManaged()) {
+            // 显示开关都关着时也该管一下：目标里那份设置页要是本机解不开，同样得还原成官方那份
+            n += healBadTarget(SETTINGS_NB, null);
         }
         dashAppliedSig = dashSig();
         dashAppliedAt = System.currentTimeMillis();

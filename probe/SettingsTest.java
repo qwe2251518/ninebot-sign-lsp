@@ -270,9 +270,9 @@ public class SettingsTest {
         check("ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）",
                 cpSrcDash != null && cpSrcDash.contains("\"openDash\""), null);
         String mfSrc = slurp("module/AndroidManifest.xml");
-        check("版本号已升到 2.9",
-                mfSrc != null && mfSrc.contains("versionName=\"2.9\"")
-                        && mfSrc.contains("versionCode=\"290\""), null);
+        check("版本号已升到 2.10",
+                mfSrc != null && mfSrc.contains("versionName=\"2.10\"")
+                        && mfSrc.contains("versionCode=\"2100\""), null);
         {
             String setSrc0 = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");
             int iDash = setSrc0 == null ? -1 : setSrc0.indexOf("section(root, \"仪表\")");
@@ -394,6 +394,55 @@ public class SettingsTest {
                     wrong == null, null);
         } catch (Throwable t) {
             check("本机 IV 推导测试能跑", false, String.valueOf(t));
+        }
+        say("");
+        say("-- 9g. 目标里那份「本机解不开」的页面要换回官方那份（页面空白 / 报「配置文件加载失败」的补救） --");
+        check("有「目标文件本机能不能解开」的判断（解出来是不是页面 JSON）",
+                hookSrc != null && hookSrc.contains("static boolean nbLoadable(File f)")
+                        && hookSrc.contains("static boolean nbPlainOk(byte[] pt)"), null);
+        check("判断链路是「取文件 → 本机 IV 解密 → 看是不是 JSON」",
+                hookSrc != null && hookSrc.contains(
+                        "nbPlainOk(aesCbc(Base64.decode(t, Base64.DEFAULT), iv, Cipher.DECRYPT_MODE))"), null);
+        check("有把目标还原成官方页面的处理",
+                hookSrc != null && hookSrc.contains("static int healBadTarget(String name, byte[] badRaw)")
+                        && hookSrc.contains("还原官方页面（原来那份本机解不开）"), null);
+        check("跳过的源文件会去目标里把那份坏的换掉",
+                hookSrc != null && hookSrc.contains("skippedSources.add(")
+                        && hookSrc.contains("healBadTarget(skippedSources.get(i), badRaws.get(i))"), null);
+        check("显示开关都关着时也管设置页那份",
+                hookSrc != null && hookSrc.contains("if (!settingsManaged())")
+                        && hookSrc.contains("healBadTarget(SETTINGS_NB, null)"), null);
+        check("只动「和我们跳过的那份一模一样」的目标文件，别误伤别处放好的",
+                hookSrc != null && hookSrc.contains("不是我们刚才跳过的那份，别动"), null);
+        check("推不出本机 IV 时不动人家的文件",
+                hookSrc != null && hookSrc.contains("连本机 IV 都没推出来"), null);
+        check("解不开的源文件不再一直触发重投（漂移检查跳过它）",
+                hookSrc != null && hookSrc.contains("skippedSources.contains(s.getName())"), null);
+        check("设置界面说明了解不开会换回官方那份（不再是「不投」就完事）",
+                setSrc != null && setSrc.contains("就换回官方那份"), null);
+        try {
+            String offTxt2 = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths
+                    .get("probe/fixtures/device_ui_settings.official.nb")), "UTF-8").trim();
+            byte[] offRaw = java.util.Base64.getMimeDecoder().decode(offTxt2);
+            byte[] iv2 = SignHook.deriveIv(offRaw,
+                    PayloadsPlain.SETTINGS_V0.substring(0, 16).getBytes("UTF-8"));
+            check("官方那份用本机 IV 解出来就是页面 JSON（目录里那份是好的）",
+                    SignHook.nbPlainOk(SignHook.aesCbc(offRaw, iv2,
+                            javax.crypto.Cipher.DECRYPT_MODE)), null);
+            byte[] nbWrong = java.util.Base64.getEncoder().encodeToString(SignHook.aesCbc(
+                    PayloadsPlain.SETTINGS_V3.getBytes("UTF-8"), new byte[16],
+                    javax.crypto.Cipher.ENCRYPT_MODE)).getBytes("UTF-8");
+            check("别人的 IV 加的密、本机 IV 解出来不是 JSON（认得出是坏的 → 换回官方）",
+                    !SignHook.nbPlainOk(SignHook.aesCbc(
+                            java.util.Base64.getMimeDecoder()
+                                    .decode(new String(nbWrong, "UTF-8").trim()),
+                            iv2, javax.crypto.Cipher.DECRYPT_MODE)), null);
+            check("明文 JSON 也算页面（九号解密失败会当明文渲染）",
+                    SignHook.nbPlainOk(PayloadsPlain.SETTINGS_V0.getBytes("UTF-8")), null);
+            check("不是页面的垃圾内容认得出不能用",
+                    !SignHook.nbPlainOk("not a page file at all".getBytes("UTF-8")), null);
+        } catch (Throwable t) {
+            check("坏文件识别测试能跑", false, String.valueOf(t));
         }
         say("");
         say("-- 9f. 旧 IV 的坏文件要被认出来重写（长度一样也得比内容） --");
