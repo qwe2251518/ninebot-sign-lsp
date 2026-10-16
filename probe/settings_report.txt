@@ -62,7 +62,7 @@ dashFix=0
   [PASS] 注入端往 <车号>/code 里写 device_ui_dashboard.nb
   [PASS] ConfProvider 的 KEYS 带上了 dashFix
   [PASS] ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）
-  [PASS] 版本号已升到 2.8
+  [PASS] 版本号已升到 2.9
   [PASS] 「仪表」卡片排在「九号出行页面（显示开关）」前面
   [PASS] 显示开关那一段注了「开启「修复仪表不显示时速」开关后生效」
   [PASS] 显示开关卡片里那段长说明（「这两个开关只换九号出行的页面文件」）已删掉
@@ -84,10 +84,27 @@ dashFix=0
   [PASS] 没拨过开关就不写这两行（＝不碰九号的页面文件）
   [PASS] ConfProvider 的 KEYS 带上了这两个显示开关
   [PASS] 注入端按开关挑 payload 变体（settingsVariant / settingsManaged）
-  [PASS] 四份变体从 Payloads.SETTINGS_VARIANTS 里取
+  [PASS] 四份变体从 PayloadsPlain.SETTINGS_VARIANTS 里取，且按本机 IV 现加密（encryptNb）
+  [PASS] 注入端不再内置「按主人机器 IV 加密好的成品」（那是别人机器报配置文件加载失败的根因）
   [PASS] 注入端把 device_ui_settings.nb 也按同名投进 <车号>/code
   [PASS] 变体指纹带着显示开关（换了开关能认出来要重投）
-  [PASS] Payloads.java 里四份变体齐全
+  [PASS] PayloadsPlain.java 里四份明文变体齐全
+
+-- 9e. 本机 IV：从官方页面文件反推 IV，再按本机 IV 重新加密（跨机型的关键） --
+  [PASS] 有推导 IV / 取官方文件 / 按本机 IV 加密的实现
+  [PASS] 推不出 IV 就不投（不再硬塞内置成品）
+  [PASS] 用户放的明文 *.nb 会按本机 IV 加密后再投
+  [PASS] 本机解不开的 *.nb（别的机型 IV 的成品）跳过不投
+  [PASS] 从官方页面文件里反推出来的 IV 就是本机那把 (ON5K1kfB!ZGaSYB   ((ON5K1kfB!ZGaSYB)
+  [PASS] 按反推的 IV 加密 v3，和之前用 openssl 做出来的那份逐字符一致
+  [PASS] 按反推的 IV 加密 v0，也和官方那份逐字符一致（等于没改过的官方页面）
+  [PASS] 明文前缀不对时推导会失败（deriveIv 自带整份校验，不会瞎猜一个 IV 就投）
+
+-- 9f. 旧 IV 的坏文件要被认出来重写（长度一样也得比内容） --
+  [PASS] 记了「本该写进去的开头 32 字节」
+  [PASS] 写之前不光比长度，还比开头（同长度不同 IV 的成品会被覆盖重写）
+  [PASS] 漂移检查也比开头（不然那种坏文件永远认不出来）
+  [PASS] 设置界面在「仪表」卡片里说明了「按本机机型加密」
   [PASS] 设置界面有「显示开关」这一节和两个开关
   [PASS] 界面里没有单选框了（v2.4 的 RadioGroup 已拆掉）
   [PASS] 旧的 venergy / vnitro 只原样带着（应急手改通道），界面不再写它的值
@@ -132,4 +149,4 @@ dashFix=0
   [PASS] 拿不到车架号时先等设备列表（12 秒 × 1.2 秒重试）
   [PASS] 等不到就不开（不再出现空白页 + 立刻 finish）
   [PASS] 等不到时给用户弹一句提示（toast）
-== 结果：PASS=92 FAIL=0 ==
+== 结果：PASS=105 FAIL=0 ==

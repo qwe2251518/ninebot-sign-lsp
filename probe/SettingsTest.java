@@ -270,9 +270,9 @@ public class SettingsTest {
         check("ConfProvider 的 KEYS 带上了 openDash（否则按钮的请求传不到九号进程）",
                 cpSrcDash != null && cpSrcDash.contains("\"openDash\""), null);
         String mfSrc = slurp("module/AndroidManifest.xml");
-        check("版本号已升到 2.8",
-                mfSrc != null && mfSrc.contains("versionName=\"2.8\"")
-                        && mfSrc.contains("versionCode=\"280\""), null);
+        check("版本号已升到 2.9",
+                mfSrc != null && mfSrc.contains("versionName=\"2.9\"")
+                        && mfSrc.contains("versionCode=\"290\""), null);
         {
             String setSrc0 = slurp("module/src/com/ninebotsign/lsp/SettingsActivity.java");
             int iDash = setSrc0 == null ? -1 : setSrc0.indexOf("section(root, \"仪表\")");
@@ -341,17 +341,74 @@ public class SettingsTest {
         check("注入端按开关挑 payload 变体（settingsVariant / settingsManaged）",
                 hookSrc != null && hookSrc.contains("settingsVariant()")
                         && hookSrc.contains("settingsManaged()"), null);
-        check("四份变体从 Payloads.SETTINGS_VARIANTS 里取",
-                hookSrc != null && hookSrc.contains("Payloads.SETTINGS_VARIANTS"), null);
+        check("四份变体从 PayloadsPlain.SETTINGS_VARIANTS 里取，且按本机 IV 现加密（encryptNb）",
+                hookSrc != null && hookSrc.contains("PayloadsPlain.SETTINGS_VARIANTS")
+                        && hookSrc.contains("encryptNb("), null);
+        check("注入端不再内置「按主人机器 IV 加密好的成品」（那是别人机器报配置文件加载失败的根因）",
+                hookSrc != null && !hookSrc.contains("Payloads.SETTINGS_VARIANTS"), null);
         check("注入端把 device_ui_settings.nb 也按同名投进 <车号>/code",
                 hookSrc != null && hookSrc.contains("SETTINGS_NB")
                         && hookSrc.contains("writePayload(SETTINGS_NB"), null);
         check("变体指纹带着显示开关（换了开关能认出来要重投）",
                 hookSrc != null && hookSrc.contains("\"SET:\""), null);
-        String paySrc = slurp("module/src/com/ninebotsign/lsp/Payloads.java");
-        check("Payloads.java 里四份变体齐全",
+        String paySrc = slurp("module/src/com/ninebotsign/lsp/PayloadsPlain.java");
+        check("PayloadsPlain.java 里四份明文变体齐全",
                 paySrc != null && paySrc.contains("SETTINGS_V0") && paySrc.contains("SETTINGS_V1")
                         && paySrc.contains("SETTINGS_V2") && paySrc.contains("SETTINGS_V3"), null);
+        say("");
+        say("-- 9e. 本机 IV：从官方页面文件反推 IV，再按本机 IV 重新加密（跨机型的关键） --");
+        check("有推导 IV / 取官方文件 / 按本机 IV 加密的实现",
+                hookSrc != null && hookSrc.contains("deriveIv(") && hookSrc.contains("officialNb(")
+                        && hookSrc.contains("nbIv()") && hookSrc.contains("preparePayload("), null);
+        check("推不出 IV 就不投（不再硬塞内置成品）",
+                hookSrc != null && hookSrc.contains("推导不出本机 IV")
+                        && hookSrc.contains("不投内置变体"), null);
+        check("用户放的明文 *.nb 会按本机 IV 加密后再投",
+                hookSrc != null && hookSrc.contains("是明文，已按本机 IV 加密"), null);
+        check("本机解不开的 *.nb（别的机型 IV 的成品）跳过不投",
+                hookSrc != null && hookSrc.contains("本机解不开"), null);
+        try {
+            byte[] offTxt = java.nio.file.Files.readAllBytes(java.nio.file.Paths
+                    .get("probe/fixtures/device_ui_settings.official.nb"));
+            byte[] v3Txt = java.nio.file.Files.readAllBytes(java.nio.file.Paths
+                    .get("probe/fixtures/device_ui_settings.v3.nb"));
+            byte[] off = java.util.Base64.getMimeDecoder()
+                    .decode(new String(offTxt, "UTF-8").trim());
+            byte[] prefix = PayloadsPlain.SETTINGS_V0.substring(0, 16).getBytes("UTF-8");
+            byte[] iv = SignHook.deriveIv(off, prefix);
+            check("从官方页面文件里反推出来的 IV 就是本机那把 (ON5K1kfB!ZGaSYB",
+                    iv != null && "(ON5K1kfB!ZGaSYB".equals(new String(iv, "ISO-8859-1")),
+                    iv == null ? "deriveIv 返回 null" : new String(iv, "ISO-8859-1"));
+            byte[] ct = SignHook.aesCbc(PayloadsPlain.SETTINGS_V3.getBytes("UTF-8"), iv,
+                    javax.crypto.Cipher.ENCRYPT_MODE);
+            String b64 = java.util.Base64.getEncoder().encodeToString(ct);
+            check("按反推的 IV 加密 v3，和之前用 openssl 做出来的那份逐字符一致",
+                    b64.equals(new String(v3Txt, "UTF-8").trim()), null);
+            byte[] ct0 = SignHook.aesCbc(PayloadsPlain.SETTINGS_V0.getBytes("UTF-8"), iv,
+                    javax.crypto.Cipher.ENCRYPT_MODE);
+            check("按反推的 IV 加密 v0，也和官方那份逐字符一致（等于没改过的官方页面）",
+                    java.util.Base64.getEncoder().encodeToString(ct0)
+                            .equals(new String(offTxt, "UTF-8").trim()), null);
+            byte[] wrong = SignHook.deriveIv(off, "XXXXXXXXXXXXXXX{".getBytes("UTF-8"));
+            check("明文前缀不对时推导会失败（deriveIv 自带整份校验，不会瞎猜一个 IV 就投）",
+                    wrong == null, null);
+        } catch (Throwable t) {
+            check("本机 IV 推导测试能跑", false, String.valueOf(t));
+        }
+        say("");
+        say("-- 9f. 旧 IV 的坏文件要被认出来重写（长度一样也得比内容） --");
+        check("记了「本该写进去的开头 32 字节」",
+                hookSrc != null && hookSrc.contains("payloadHead")
+                        && hookSrc.contains("static byte[] head32("), null);
+        check("写之前不光比长度，还比开头（同长度不同 IV 的成品会被覆盖重写）",
+                hookSrc != null && hookSrc.contains("长度对得上但内容不是这份")
+                        && hookSrc.contains("sameHead(dst, head)"), null);
+        check("漂移检查也比开头（不然那种坏文件永远认不出来）",
+                hookSrc != null && hookSrc.contains("!sameHead(dst, wh)")
+                        && hookSrc.contains("!sameHead(dst, sh)"), null);
+        check("设置界面在「仪表」卡片里说明了「按本机机型加密」",
+                setSrc != null && setSrc.contains("页面文件按本机机型加密")
+                        && setSrc.contains("反推本机 IV"), null);
         check("设置界面有「显示开关」这一节和两个开关",
                 setSrc != null && setSrc.contains("显示开关") && setSrc.contains("显示「关闭」档")
                         && setSrc.contains("显示「氮气加速」") && setSrc.contains("showEnergyOff")

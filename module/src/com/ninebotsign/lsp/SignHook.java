@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.Toast;
@@ -25,6 +26,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -34,6 +36,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -3146,29 +3153,259 @@ public class SignHook implements IXposedHookLoadPackage {
     }
 
     /**
-     * 按显示开关取出要投递的设置页 payload（Payloads 里内置的 4 个变体）。
-     * 2026-10-16 实测教训：九号的 *.nb 是**单行 base64 文本**，必须原样写文本（v3 = 29848 字节）；
-     * 上一版错写成 base64 解码后的裸密文（22384 字节），App 读不出来，会一直用缓存里的旧页面
-     * —— 证据：dyncfg_out 抓到的 PageConfig 是旧「关闭版」文本，含 setting_tap_lock_state_off 但没有 nitro_speed。
+     * 按显示开关取出要投递的设置页 payload：拿明文按**本机 IV** 重新加密（别人的机型 IV 不同，
+     * 直接投主人的成品会让对方 App 报「配置文件加载失败」——详见 NB_KEY 那段注释）。
      */
     static byte[] settingsPayload() {
         try {
-            return Payloads.SETTINGS_VARIANTS[settingsVariant()].getBytes("UTF-8");
+            return encryptNb(PayloadsPlain.SETTINGS_VARIANTS[settingsVariant()].getBytes("UTF-8"));
         } catch (Throwable t) {
             log("仪表修复：设置页变体取字节失败 " + t);
             return null;
         }
     }
 
-    /** 把一个 payload 按给定文件名写进所有 <车号>/code/ 目标（长度一样就跳过），返回写入次数 */
+    // ================= 本机 IV：内置 payload 不能原样投，必须按本机 IV 重新加密 =================
+    //
+    // 九号 *.nb = 单行 base64(AES-128-CBC(明文 JSON))，key 固定、IV 每机型一把。
+    // 2026-10-16 事故：把按主人机器 IV 加密的成品投到别的机型上，App 用本机 IV 解出来第一个分组是垃圾，
+    // 第一个字节正好是引号，Gson 就报「Expected BEGIN_OBJECT but was STRING at line 1 column 1」，
+    // 那台车的页面直接「配置文件加载失败」。所以现在：先推导本机 IV，再按本机 IV 重新加密；
+    // 推导不出来就什么都不投（宁可不动，也不能把别人的页面弄坏）。
+
+    /** 九号 *.nb 的 AES-128 密钥（ASCII，和机型无关） */
+    static final String NB_KEY = "TOGfX#qkYm@0t{83";
+
+    private static byte[] nbIvCache = null;
+    private static boolean nbIvTried = false;
+    /** 本该写进目标的长度（名字 → 长度）：用户放的明文会被加密，长度和源文件不一样，得按这个比 */
+    static final Map<String, Integer> payloadLen = new LinkedHashMap<String, Integer>();
+    /**
+     * 本该写进目标的开头 32 字节（名字 → 字节）。只看长度不够：AES-CBC 换了 IV 之后密文长度一模一样，
+     * 而第一个分组一定不同——那位用户机器上的坏页面（别的机型 IV 加密的）就是这样才认不出来的。
+     */
+    static final Map<String, byte[]> payloadHead = new LinkedHashMap<String, byte[]>();
+
+    /** 目标文件开头是不是我们要的那 32 字节（长度不够/读不到都算不一样） */
+    static boolean sameHead(File dst, byte[] head) {
+        if (head == null) {
+            return false;
+        }
+        FileInputStream in = null;
+        try {
+            in = new FileInputStream(dst);
+            byte[] got = new byte[head.length];
+            int off = 0;
+            while (off < head.length) {
+                int n = in.read(got, off, head.length - off);
+                if (n <= 0) {
+                    return false;
+                }
+                off += n;
+            }
+            return Arrays.equals(got, head);
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Throwable t) {
+                }
+            }
+        }
+    }
+
+    /** payload 的开头 32 字节（短于 32 就整份） */
+    static byte[] head32(byte[] data) {
+        return data.length >= 32 ? Arrays.copyOf(data, 32) : data;
+    }
+
+    /** 九号自己那份官方页面文件：从 <files>/dynamic_config_new/*.zip 的 encrypt/code/<name> 取 */
+    static byte[] officialNb(String name) {
+        try {
+            File root = new File(appCtx.getFilesDir(), "dynamic_config_new");
+            File[] kids = root.listFiles();
+            if (kids == null) {
+                return null;
+            }
+            for (int i = 0; i < kids.length; i++) {
+                File z = kids[i];
+                if (!z.isFile() || !z.getName().endsWith(".zip")) {
+                    continue;
+                }
+                ZipFile zf = null;
+                try {
+                    zf = new ZipFile(z);
+                    String[] cands = {"encrypt/code/" + name, "code/" + name, name};
+                    for (int c = 0; c < cands.length; c++) {
+                        ZipEntry e = zf.getEntry(cands[c]);
+                        if (e == null) {
+                            continue;
+                        }
+                        InputStream in = zf.getInputStream(e);
+                        try {
+                            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                bo.write(buf, 0, n);
+                            }
+                            byte[] out = bo.toByteArray();
+                            log("仪表修复：从 " + z.getName() + " 取到官方 " + name + "（" + out.length + " 字节）");
+                            return out;
+                        } finally {
+                            try {
+                                in.close();
+                            } catch (Throwable t) {
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    log("仪表修复：读 " + z.getName() + " 失败 " + t);
+                } finally {
+                    if (zf != null) {
+                        try {
+                            zf.close();
+                        } catch (Throwable t) {
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            log("仪表修复：找官方页面文件出错 " + t);
+        }
+        return null;
+    }
+
+    static byte[] aesBlockDecrypt(byte[] block16) throws Exception {
+        Cipher c = Cipher.getInstance("AES/ECB/NoPadding");
+        c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(NB_KEY.getBytes("UTF-8"), "AES"));
+        return c.doFinal(block16);
+    }
+
+    static byte[] aesCbc(byte[] data, byte[] iv, int mode) throws Exception {
+        Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        c.init(mode, new SecretKeySpec(NB_KEY.getBytes("UTF-8"), "AES"), new IvParameterSpec(iv));
+        return c.doFinal(data);
+    }
+
+    /**
+     * 用「官方密文 + 已知明文前缀」反推本机 IV：IV = D_K(C1) XOR P1（CBC 的定义式），
+     * 再用整份文件验一遍（解出来必须是带 "view" 的 JSON）；不成立就返回 null，绝不硬投。
+     */
+    static byte[] deriveIv(byte[] ct, byte[] plainPrefix) {
+        try {
+            if (ct == null || ct.length < 32 || ct.length % 16 != 0 || plainPrefix.length < 16) {
+                return null;
+            }
+            byte[] dk1 = aesBlockDecrypt(Arrays.copyOfRange(ct, 0, 16));
+            byte[] iv = new byte[16];
+            for (int i = 0; i < 16; i++) {
+                iv[i] = (byte) (dk1[i] ^ plainPrefix[i]);
+            }
+            String s = new String(aesCbc(ct, iv, Cipher.DECRYPT_MODE), "UTF-8").trim();
+            if (!s.startsWith("{") || !s.endsWith("}") || !s.contains("\"view\"")) {
+                return null;
+            }
+            return iv;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 本机 IV（推导一次就缓存）；推不出来返回 null —— 那就什么都别投 */
+    static byte[] nbIv() {
+        if (nbIvCache != null) {
+            return nbIvCache.length == 0 ? null : nbIvCache;
+        }
+        if (nbIvTried) {
+            return null;
+        }
+        nbIvTried = true;
+        nbIvCache = new byte[0];
+        try {
+            byte[] off = officialNb(SETTINGS_NB);
+            if (off == null) {
+                log("仪表修复：没找到九号官方页面文件（dynamic_config_new/*.zip 里的 encrypt/code/" + SETTINGS_NB
+                        + "），推导不出本机 IV —— 为了不把页面弄坏，这次不投内置变体");
+                return null;
+            }
+            byte[] ct = Base64.decode(new String(off, "UTF-8").trim(), Base64.DEFAULT);
+            byte[] iv = deriveIv(ct, PayloadsPlain.SETTINGS_V0.getBytes("UTF-8"));
+            if (iv == null) {
+                log("仪表修复：本机 IV 推导失败（官方文件解出来不是页面 JSON）—— 不投内置变体");
+                return null;
+            }
+            nbIvCache = iv;
+            log("仪表修复：本机 IV 推导成功 " + new String(iv, "ISO-8859-1"));
+            return iv;
+        } catch (Throwable t) {
+            log("仪表修复：推导本机 IV 出错 " + t);
+            return null;
+        }
+    }
+
+    /** 明文 JSON → 九号格式的 .nb 文本（按本机 IV 加密 + 单行 base64） */
+    static byte[] encryptNb(byte[] plainJson) {
+        byte[] iv = nbIv();
+        if (iv == null) {
+            return null;
+        }
+        try {
+            return Base64.encodeToString(aesCbc(plainJson, iv, Cipher.ENCRYPT_MODE), Base64.NO_WRAP)
+                    .getBytes("UTF-8");
+        } catch (Throwable t) {
+            log("仪表修复：加密页面失败 " + t);
+            return null;
+        }
+    }
+
+    /**
+     * 用户放进来的 *.nb 能不能用：明文 JSON → 按本机 IV 加密；已经是本机 IV 的密文 → 原样；
+     * 别的机型 IV 的成品（本机解不开）→ 跳过并说明原因。
+     */
+    static byte[] preparePayload(byte[] raw, String name) {
+        try {
+            String t = new String(raw, "UTF-8").trim();
+            if (t.startsWith("{")) {
+                byte[] enc = encryptNb(t.getBytes("UTF-8"));
+                if (enc != null) {
+                    log("仪表修复：" + name + " 是明文，已按本机 IV 加密（" + enc.length + " 字节）");
+                }
+                return enc;
+            }
+            byte[] iv = nbIv();
+            if (iv != null) {
+                byte[] pt = aesCbc(Base64.decode(t, Base64.DEFAULT), iv, Cipher.DECRYPT_MODE);
+                if (new String(pt, "UTF-8").trim().startsWith("{")) {
+                    return raw;
+                }
+            }
+            log("仪表修复：" + name + " 本机解不开（不是按本机 IV 加密的成品？），跳过不投");
+            return null;
+        } catch (Throwable t) {
+            log("仪表修复：处理 " + name + " 出错 " + t);
+            return null;
+        }
+    }
+
+    /** 把一个 payload 按给定文件名写进所有 <车号>/code/ 目标（内容一样就跳过），返回写入次数 */
     static int writePayload(String name, byte[] data, String why) {
         int n = 0;
         List<File> dirs = dashCodeDirs();
+        payloadLen.put(name, Integer.valueOf(data.length));
+        byte[] head = head32(data);
+        payloadHead.put(name, head);
         for (int i = 0; i < dirs.size(); i++) {
             File dst = new File(dirs.get(i), name);
             try {
                 if (dst.isFile() && dst.length() == data.length) {
-                    continue;
+                    if (sameHead(dst, head)) {
+                        continue;
+                    }
+                    // 长度一样、开头不一样：多半是以前按别的机型 IV 加密投进去的（页面会报加载失败），覆盖掉
+                    log("仪表修复：" + dst.getAbsolutePath() + " 长度对得上但内容不是这份（旧 IV？），覆盖重写");
                 }
                 FileOutputStream o = new FileOutputStream(dst);
                 try {
@@ -3207,7 +3444,7 @@ public class SignHook implements IXposedHookLoadPackage {
 
     /**
      * 目标被覆盖了没：九号同步云端配置时会把 <车号>/code/ 里的文件重新下载覆盖，
-     * 覆盖后自定义 payload 就没了。每轮只比长度，不一致就重投。
+     * 覆盖后自定义 payload 就没了。按「本该写进去的长度」比，不一致就重投。
      */
     static boolean dashDrift() {
         List<File> dirs = dashCodeDirs();
@@ -3217,9 +3454,14 @@ public class SignHook implements IXposedHookLoadPackage {
             if (SETTINGS_NB.equals(s.getName())) {
                 continue;   // 这个文件由显示开关生成的变体负责，不看用户放的那份
             }
+            Integer want = payloadLen.get(s.getName());
+            byte[] wh = payloadHead.get(s.getName());
+            if (want == null || wh == null) {   // 这个进程里还没投过（用户放的明文会被加密，长度和源文件不一样）
+                return true;
+            }
             for (int j = 0; j < dirs.size(); j++) {
                 File dst = new File(dirs.get(j), s.getName());
-                if (!dst.isFile() || dst.length() != s.length()) {
+                if (!dst.isFile() || dst.length() != want.intValue() || !sameHead(dst, wh)) {
                     return true;
                 }
             }
@@ -3227,9 +3469,10 @@ public class SignHook implements IXposedHookLoadPackage {
         if (settingsManaged()) {
             byte[] set = settingsPayload();
             if (set != null) {
+                byte[] sh = head32(set);
                 for (int j = 0; j < dirs.size(); j++) {
                     File dst = new File(dirs.get(j), SETTINGS_NB);
-                    if (!dst.isFile() || dst.length() != set.length) {
+                    if (!dst.isFile() || dst.length() != set.length || !sameHead(dst, sh)) {
                         return true;
                     }
                 }
@@ -3274,6 +3517,7 @@ public class SignHook implements IXposedHookLoadPackage {
         // 2) 用户自己放进来的 *.nb 按同名投（设置页那份交给上面的开关，跳过）
         List<File> srcs = dashSources();
         boolean any = n > 0;
+        int skip = 0;
         for (int s = 0; s < srcs.size(); s++) {
             File src = srcs.get(s);
             if (SETTINGS_NB.equals(src.getName())) {
@@ -3281,7 +3525,12 @@ public class SignHook implements IXposedHookLoadPackage {
             }
             any = true;
             try {
-                n += writePayload(src.getName(), readAll(src), why);
+                byte[] use = preparePayload(readAll(src), src.getName());
+                if (use == null) {
+                    skip++;
+                    continue;
+                }
+                n += writePayload(src.getName(), use, why);
             } catch (Throwable t) {
                 log("仪表修复：读 " + src.getName() + " 失败 " + t);
             }
@@ -3291,8 +3540,10 @@ public class SignHook implements IXposedHookLoadPackage {
         if (!any) {
             log("仪表修复：" + why + " → 没找到自定义文件（把 *.nb 放到 " + DASH_PICK_PATHS[0]
                     + " 那一层，或者在设置界面打开「显示开关」）");
-        } else if (n == 0) {
+        } else if (n == 0 && skip == 0) {
             log("仪表修复：" + why + " → 目录里已经是这些文件了，不重复写");
+        } else if (skip > 0) {
+            log("仪表修复：" + why + " → 有 " + skip + " 个文件本机解不开（多半是别的机型 IV 的成品），已跳过");
         }
         return true;
     }
