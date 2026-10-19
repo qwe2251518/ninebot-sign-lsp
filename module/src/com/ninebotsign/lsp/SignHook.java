@@ -4909,6 +4909,37 @@ public class SignHook implements IXposedHookLoadPackage {
     static volatile boolean flowStarted;
     static volatile boolean ultraArmed;
 
+
+
+    static String todayKey() {
+        return new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(new java.util.Date());
+    }
+    static boolean autoShareTodayDone() {
+        try {
+            File d = dataDir();
+            if (d == null) return false;
+            File ff = new File(d, "ninebot-autoshare-day.txt");
+            if (!ff.exists()) return false;
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(ff), "UTF-8"));
+            String ln = r.readLine();
+            r.close();
+            return todayKey().equals(ln == null ? "" : ln.trim());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+    static void autoShareMarkToday() {
+        try {
+            File d = dataDir();
+            if (d == null) return;
+            File ff = new File(d, "ninebot-autoshare-day.txt");
+            java.io.FileOutputStream o = new java.io.FileOutputStream(ff);
+            o.write(todayKey().getBytes("UTF-8"));
+            o.close();
+        } catch (Throwable t) {
+            log("写自动分享日期失败 " + t);
+        }
+    }
     private static void startNewFlow() {
         final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
         for (int i = 0; i < 20; i++) {
@@ -4919,6 +4950,9 @@ public class SignHook implements IXposedHookLoadPackage {
                         if (!"1".equals(conf().get("autoShare"))) {
                             return;
                         }
+                        if (autoShareTodayDone()) {
+                            return;
+                        }
                         if (sTopAct == null) {
                             return;
                         }
@@ -4926,6 +4960,7 @@ public class SignHook implements IXposedHookLoadPackage {
                             return;
                         }
                         flowStarted = true;
+                        autoShareMarkToday();
                         log("自动分享：新流程启动");
                         openPostDirect(sTopAct);
                     } catch (Throwable t) {
