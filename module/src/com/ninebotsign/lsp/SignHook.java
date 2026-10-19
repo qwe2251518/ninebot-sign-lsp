@@ -150,7 +150,31 @@ public class SignHook implements IXposedHookLoadPackage {
         hookVehicleCmds(lp);
         hookConfigDump(lp);
         hookDashboardSign(lp);
+        hookWebDiag(lp);
+        hookJsDiag(lp);
+        hookConsoleDiag(lp);
+        hookNetDiag(lp);
+        hookRespDiag(lp.classLoader);
+        hookKeyStore(lp.classLoader);
+        hookRnBridge(lp.classLoader);
+        hookShareDiag(lp.classLoader);
+        hookShareDiag2(lp.classLoader);
+        hookWxShare(lp.classLoader);
+        hookShareDiag3(lp.classLoader);
+        hookFakeShare(lp.classLoader);
+        hookAutoShareFlow(lp.classLoader);
+        hookWebIntent(lp.classLoader);
+        hookRnIntent(lp.classLoader);
         hookFakeExpiry(lp);
+        hookAutoShare(lp);
+        hookDbDiag(lp);
+        hookDbDiag2(lp);
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            public void run() {
+                scanDbs();
+                exportRnBundle();
+            }
+        }, 12000);
         startDashboardWatch();
 
         // ---- deviceId / uid ----
@@ -4157,13 +4181,1221 @@ public class SignHook implements IXposedHookLoadPackage {
         }
     }
 
+
+    private void hookWebDiag(final XC_LoadPackage.LoadPackageParam lp) {
+        final int[] budget = new int[]{40};
+        try {
+            XposedHelpers.findAndHookMethod("android.webkit.WebView", lp.classLoader, "loadUrl",
+                    String.class, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam p) {
+                            try {
+                                if (budget[0] <= 0) {
+                                    return;
+                                }
+                                Object o = p.args[0];
+                                String u = o == null ? "" : String.valueOf(o);
+                                if (u.startsWith("http")) {
+                                    budget[0]--;
+                                    log("H5侦察(loadUrl)：" + (u.length() > 260 ? u.substring(0, 260) : u));
+                                    if (u.indexOf("taskCenter") >= 0) {
+                                        injectTaskH5(p.thisObject);
+                                    }
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            note("OK   android.webkit.WebView#loadUrl（H5侦察）");
+        } catch (Throwable t) {
+            note("FAIL android.webkit.WebView#loadUrl（H5侦察） -> " + t);
+        }
+        try {
+            XposedHelpers.findAndHookMethod("android.webkit.WebView", lp.classLoader,
+                    "addJavascriptInterface", Object.class, String.class, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam p) {
+                            try {
+                                Object obj = p.args[0];
+                                log("H5侦察(JSBridge)：name=" + p.args[1] + " class="
+                                        + (obj == null ? "null" : obj.getClass().getName()));
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            note("OK   android.webkit.WebView#addJavascriptInterface（H5侦察）");
+        } catch (Throwable t) {
+            note("FAIL android.webkit.WebView#addJavascriptInterface（H5侦察） -> " + t);
+        }
+    }
+
+
+    private void hookJsDiag(final XC_LoadPackage.LoadPackageParam lp) {
+        try {
+            final Class<?> c = XposedHelpers.findClass("cn.ninebot.support.web.JsInterfaceImpl",
+                    lp.classLoader);
+            final int[] budget = new int[]{60};
+            XposedBridge.hookAllMethods(c, "share", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        StringBuilder sb = new StringBuilder();
+                        for (Object a : p.args) {
+                            String s = String.valueOf(a);
+                            sb.append(s.length() > 200 ? s.substring(0, 200) + "…" : s).append(" | ");
+                        }
+                        log("JS分享侦察(" + p.method.getName() + ")：" + sb);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            XposedBridge.hookAllMethods(c, "*", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        if (budget[0] <= 0) {
+                            return;
+                        }
+                        String n = p.method.getName();
+                        if ("toString".equals(n) || "hashCode".equals(n) || "equals".equals(n)) {
+                            return;
+                        }
+                        budget[0]--;
+                        StringBuilder sb = new StringBuilder();
+                        for (Object a : p.args) {
+                            String s = String.valueOf(a);
+                            sb.append(s.length() > 160 ? s.substring(0, 160) + "…" : s).append(" | ");
+                        }
+                        log("JS桥侦察：" + n + "(" + sb + ")");
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            note("OK   JsInterfaceImpl 全方法（JS桥侦察）");
+        } catch (Throwable t) {
+            note("FAIL JsInterfaceImpl（JS桥侦察） -> " + t);
+        }
+    }
+
+
+    private void hookConsoleDiag(final XC_LoadPackage.LoadPackageParam lp) {
+        try {
+            XposedHelpers.findAndHookMethod("android.webkit.WebChromeClient", lp.classLoader,
+                    "onConsoleMessage", String.class, int.class, String.class, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam p) {
+                            try {
+                                String msg = String.valueOf(p.args[0]);
+                                if (msg != null && msg.indexOf("[NBTASK]") >= 0) {
+                                    log("H5任务：" + (msg.length() > 3000 ? msg.substring(0, 3000) : msg));
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            note("OK   WebChromeClient#onConsoleMessage（H5任务抓取）");
+        } catch (Throwable t) {
+            note("FAIL WebChromeClient#onConsoleMessage（H5任务抓取） -> " + t);
+        }
+    }
+
+
+    private static final String TASK_JS = "(function(){if(window.__nbt4){return}window.__nbt4=1;setTimeout(function(){try{var es=document.querySelectorAll('div,span');for(var i=0;i<es.length;i++){var t=(es[i].textContent||'').trim();if(t==='\u6210\u957f\u4efb\u52a1'){es[i].click();console.log('[NBTASK] tab');break}}}catch(e){}},1200);var L=function(s){try{console.log('[NBTASK] '+s)}catch(e){}};var H=null,SENT={},N=0;var OX=XMLHttpRequest.prototype.open,OS=XMLHttpRequest.prototype.send,OH=XMLHttpRequest.prototype.setRequestHeader;XMLHttpRequest.prototype.open=function(m,u){this.__m=m;this.__u=String(u||'');this.__h={};return OX.apply(this,arguments)};XMLHttpRequest.prototype.setRequestHeader=function(k,v){try{this.__h[k]=v}catch(e){}return OH.apply(this,arguments)};function claim(id){try{if(SENT[id]){return}SENT[id]=1;var h={};for(var k in H){h[k]=H[k]}h['Content-Type']='application/json';var tok=null;try{tok=sessionStorage.getItem('LOGIN_TOKEN')}catch(e){}if(tok&&!h['Authorization']){h['Authorization']=tok}L('claim id='+id+' auth='+(h['Authorization']?'yes':'no'));fetch('https://cn-cbu-gateway.ninebot.com/portal/self-service/task/reward',{method:'POST',headers:h,body:JSON.stringify({taskId:id})}).then(function(r){return r.text()}).then(function(x){L('claim-res '+String(x).slice(0,300))}).catch(function(e){L('claim-err '+e)})}catch(e){L('claim-throw '+e)}}try{XMLHttpRequest.prototype.send=function(b){var t=this;try{if(t.__u&&t.__u.indexOf('ninebot.com')>=0&&N<25){N++;t.addEventListener('load',function(){try{L('XHR '+t.__m+' '+t.__u.split('?')[0]+(b?' BODY='+String(b).slice(0,200):'')+' RESP='+String(t.responseText||'').slice(0,220))}catch(e){}});if(t.__u.indexOf('task/v3/list')>=0){t.addEventListener('load',function(){try{H=t.__h;var j=JSON.parse(t.responseText);var arr=(j&&j.data)||[];for(var i=0;i<arr.length;i++){var it=arr[i];if(it.title&&String(it.title).indexOf('分享')>=0){claim(it.taskId)}}}catch(e){L('parse-err '+e)}})}}}catch(e){}return OS.apply(this,arguments)}}catch(e){}L('installed4')})();";
+
+    private static void injectTaskH5(final Object webView) {
+        try {
+            final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+            final int[] delays = new int[]{250, 600, 1200, 2000};
+            for (int i = 0; i < delays.length; i++) {
+                final int d = delays[i];
+                h.postDelayed(new Runnable() {
+                    public void run() {
+                        try {
+                            XposedHelpers.callMethod(webView, "evaluateJavascript", TASK_JS, null);
+                        } catch (Throwable t) {
+                            log("H5注入失败：" + t);
+                        }
+                    }
+                }, d);
+            }
+        } catch (Throwable t) {
+            log("H5注入失败：" + t);
+        }
+    }
+
+
+    private void hookDbDiag2(final XC_LoadPackage.LoadPackageParam lp) {
+        try {
+            XposedHelpers.findAndHookMethod("android.database.sqlite.SQLiteOpenHelper", lp.classLoader,
+                    "getWritableDatabase", new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam p) {
+                            try {
+                                Object name = XposedHelpers.callMethod(p.thisObject, "getDatabaseName");
+                                String nm = String.valueOf(name);
+                                if (!dbSeen.add(nm)) {
+                                    return;
+                                }
+                                Object db = p.getResult();
+                                StringBuilder sb = new StringBuilder();
+                                java.lang.reflect.Method rq = db.getClass().getMethod("rawQuery",
+                                        String.class, String[].class);
+                                Object c = rq.invoke(db,
+                                        "select name from sqlite_master where type='table'",
+                                        (Object) new String[0]);
+                                android.database.Cursor cu = (android.database.Cursor) c;
+                                boolean hasTrack = false;
+                                while (cu != null && cu.moveToNext()) {
+                                    String tn = cu.getString(0);
+                                    sb.append(tn).append(',');
+                                    if ("track_result".equals(tn)) {
+                                        hasTrack = true;
+                                    }
+                                }
+                                if (cu != null) {
+                                    cu.close();
+                                }
+                                if (hasTrack) {
+                                    try {
+                                        Object c2 = rq.invoke(db,
+                                                "select mileage,duration,max_speed,start_time from track_result"
+                                                        + " order by start_time desc limit 3",
+                                                (Object) new String[0]);
+                                        android.database.Cursor cu2 = (android.database.Cursor) c2;
+                                        sb.append(" ROWS[");
+                                        while (cu2 != null && cu2.moveToNext()) {
+                                            sb.append(cu2.getDouble(0)).append("/")
+                                                    .append(cu2.getLong(1)).append("/")
+                                                    .append(cu2.getDouble(2)).append("/")
+                                                    .append(cu2.getLong(3)).append(";");
+                                        }
+                                        if (cu2 != null) {
+                                            cu2.close();
+                                        }
+                                        sb.append("]");
+                                    } catch (Throwable t3) {
+                                        sb.append(" ROWS_ERR:").append(t3);
+                                    }
+                                }
+                                log("库2：" + nm + " 表=" + sb);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            note("OK   SQLiteOpenHelper#getWritableDatabase（库2）");
+        } catch (Throwable t) {
+            note("FAIL SQLiteOpenHelper#getWritableDatabase（库2） -> " + t);
+        }
+    }
+    private static void scanDbs() {
+        try {
+            java.io.File base = new java.io.File("/data/user/0/cn.ninebot.ninebot");
+            java.util.List<java.io.File> dbs = new java.util.ArrayList<java.io.File>();
+            findDb(base, dbs, 0);
+            log("扫描：找到 db 文件数=" + dbs.size());
+            for (java.io.File db : dbs) {
+                try {
+                    android.database.sqlite.SQLiteDatabase d = android.database.sqlite.SQLiteDatabase.openDatabase(db.getAbsolutePath(), null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY);
+                    android.database.Cursor c = d.rawQuery("select name from sqlite_master where type='table'", null);
+                    StringBuilder sb = new StringBuilder();
+                    while (c.moveToNext()) {
+                        String n = c.getString(0);
+                        sb.append(n).append(',');
+                        if (n.indexOf("track") >= 0 || n.indexOf("travel") >= 0 || n.indexOf("trip") >= 0 || n.indexOf("ride") >= 0) {
+                            log("扫描：命中表 " + db.getName() + " / " + n);
+                            try {
+                                android.database.Cursor c2 = d.rawQuery("select * from " + n + " order by rowid desc limit 2", null);
+                                if (c2.moveToFirst()) {
+                                    StringBuilder h = new StringBuilder();
+                                    for (int k = 0; k < c2.getColumnCount(); k++) {
+                                        h.append(c2.getColumnName(k)).append('=');
+                                        try {
+                                            h.append(c2.getString(k));
+                                        } catch (Throwable ig) {
+                                            h.append('?');
+                                        }
+                                        h.append(' ');
+                                    }
+                                    log("扫描：行 " + h.toString());
+                                }
+                                c2.close();
+                            } catch (Throwable t2) {
+                                log("扫描：读行失败 " + t2);
+                            }
+                        }
+                    }
+                    c.close();
+                    d.close();
+                    log("扫描：库 " + db.getAbsolutePath().substring(28) + " 表=" + sb.toString());
+                } catch (Throwable t) {
+                    log("扫描：打不开 " + db.getName() + " " + t);
+                }
+            }
+        } catch (Throwable t) {
+            log("扫描：失败 " + t);
+        }
+    }
+
+    private static void findDb(java.io.File dir, java.util.List<java.io.File> out, int depth) {
+        if (depth > 3) {
+            return;
+        }
+        java.io.File[] fs = dir.listFiles();
+        if (fs == null) {
+            return;
+        }
+        for (java.io.File f : fs) {
+            if (f.isDirectory()) {
+                findDb(f, out, depth + 1);
+            } else if (f.getName().endsWith(".db") || f.getName().endsWith(".sqlite")) {
+                out.add(f);
+            }
+        }
+    }
+    private static Object m(Object o, String name, Object... args) {
+        try {
+            Class<?> c = o.getClass();
+            for (java.lang.reflect.Method mm : c.getMethods()) {
+                if (!mm.getName().equals(name)) {
+                    continue;
+                }
+                Class<?>[] ps = mm.getParameterTypes();
+                if (ps.length != args.length) {
+                    continue;
+                }
+                boolean ok = true;
+                for (int i = 0; i < ps.length; i++) {
+                    Object a = args[i];
+                    Class<?> p = ps[i];
+                    if (p.isPrimitive()) {
+                        if (!((p == long.class && a instanceof Long) || (p == int.class && a instanceof Integer))) {
+                            ok = false;
+                        }
+                    } else if (a != null && !p.isAssignableFrom(a.getClass())) {
+                        ok = false;
+                    }
+                    if (!ok) {
+                        break;
+                    }
+                }
+                if (ok) {
+                    mm.setAccessible(true);
+                    return mm.invoke(o, args);
+                }
+            }
+        } catch (Throwable t) {
+        }
+        return null;
+    }
+
+    private static final java.util.Set<String> shareSeen = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<String>());
+    private static final java.util.Set<String> urlSeen = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<String>());
+    private static void hookRespDiag(ClassLoader cl) {
+        try {
+            XposedBridge.hookAllMethods(cl.loadClass("okhttp3.internal.http.RealInterceptorChain"), "proceed", new XC_MethodHook() {
+                protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object r = p.getResult();
+                        if (r == null) {
+                            return;
+                        }
+                        String u = String.valueOf(m(r, "request") == null ? null : m(m(r, "request"), "url"));
+                        String pth = u;
+                        int qi = u.indexOf(63);
+                        if (qi > 0) {
+                            pth = u.substring(0, qi);
+                        }
+                        if (urlSeen.add(pth) && urlSeen.size() <= 4000) {
+                            log("URL：" + pth);
+                        }
+                        if (u.indexOf("travel") < 0 && u.indexOf("query-info") < 0 && u.indexOf("task-center") < 0) {
+                            return;
+                        }
+                        Object body = m(r, "peekBody", 400000L);
+                        String b = body == null ? "" : String.valueOf(m(body, "string"));
+                        log("响应：" + u.substring(0, Math.min(90, u.length())) + " -> " + b.substring(0, Math.min(2500, b.length())));
+                    } catch (Throwable t) {
+                        log("响应：读失败 " + t);
+                    }
+                }
+            });
+            log("OK   okhttp3 RealInterceptorChain#proceed");
+        } catch (Throwable t) {
+            log("NG   okhttp3 RealInterceptorChain#proceed " + t);
+        }
+    }
+
+    private static void hookKeyStore(ClassLoader cl) {
+        String[] cls = {"cn.ninebot.commonlibs.keystore.NBKeyStore", "cn.ninebot.commonlibs.keystore.NBKeyStoreKt"};
+        for (String cn : cls) {
+            try {
+                final String tag = cn.substring(cn.lastIndexOf('.') + 1);
+                XposedBridge.hookAllMethods(cl.loadClass(cn), "aesDecryptData", new XC_MethodHook() {
+                    protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        Object r = p.getResult();
+                        if (r instanceof String) {
+                            String s = (String) r;
+                            log("解密：" + tag + " -> " + s.substring(0, Math.min(1200, s.length())));
+                        } else {
+                            Object[] as = p.args;
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = 0; i < (as == null ? 0 : as.length) && i < 3; i++) {
+                                sb.append(String.valueOf(as[i])).append(" | ");
+                            }
+                            log("解密：" + tag + " 调参 " + sb + " 结果=" + (r == null ? "null" : r.getClass().getSimpleName()));
+                        }
+                    }
+                });
+                XposedBridge.hookAllMethods(cl.loadClass(cn), "aesDecryptDataSafe", new XC_MethodHook() {
+                    protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                        Object r = p.getResult();
+                        if (r instanceof String) {
+                            String s = (String) r;
+                            log("解密Safe：" + tag + " -> " + s.substring(0, Math.min(1200, s.length())));
+                        }
+                    }
+                });
+                log("OK   " + cn + " aesDecrypt");
+            } catch (Throwable t) {
+                log("NG   " + cn + " aesDecrypt " + t);
+            }
+        }
+    }
+    private static void hookRnBridge(ClassLoader cl) {
+        try {
+            XposedBridge.hookAllMethods(cl.loadClass("com.facebook.react.bridge.CatalystInstanceImpl"), "callNativeModules", new XC_MethodHook() {
+                protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object[] as = p.args;
+                        if (as == null || as.length < 3) {
+                            return;
+                        }
+                        String s = String.valueOf(as[1]) + " " + String.valueOf(as[2]);
+                        if (s.indexOf("travel") < 0 && s.indexOf("peed") < 0 && s.indexOf("rack") < 0) {
+                            return;
+                        }
+                        log("RN桥：" + s.substring(0, Math.min(1500, s.length())));
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            log("OK   CatalystInstanceImpl#callNativeModules");
+        } catch (Throwable t) {
+            log("NG   CatalystInstanceImpl#callNativeModules " + t);
+        }
+    }
+    private static void hookShareDiag(ClassLoader cl) {
+        String[] cs = {"cn.ninebot.moment.manager.MomentShareManager", "cn.ninebot.moment.manager.MomentShareActivity", "cn.ninebot.moment.track.SpecialShareClick"};
+        for (String cn : cs) {
+            try {
+                final String tag = cn.substring(cn.lastIndexOf('.') + 1);
+
+            } catch (Throwable ig) {
+            }
+            try {
+                Class<?> c = cl.loadClass(cn);
+                for (java.lang.reflect.Method mm : c.getDeclaredMethods()) {
+                    final String mn = mm.getName();
+                    try {
+                        XposedBridge.hookAllMethods(c, mn, new XC_MethodHook() {
+                            protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                                try {
+                                    Object[] as = p.args;
+                                    StringBuilder sb = new StringBuilder();
+                                    for (int i = 0; i < (as == null ? 0 : as.length) && i < 3; i++) {
+                                        String v = String.valueOf(as[i]);
+                                        sb.append(v.length() > 80 ? v.substring(0, 80) : v).append("¦");
+                                    }
+                                    Object r = p.getResult();
+                                    String rs = r == null ? "null" : String.valueOf(r);
+                                    if (rs.length() > 120) {
+                                        rs = rs.substring(0, 120);
+                                    }
+                                    String tgx = p.method.getDeclaringClass().getSimpleName();
+                                    log("分享：" + tgx + "#" + mn + "(" + sb + ") => " + rs);
+                                } catch (Throwable t) {
+                                }
+                            }
+                        });
+                    } catch (Throwable ig2) {
+                    }
+                }
+                log("OK   " + cn + " 分享钩子");
+            } catch (Throwable t) {
+                log("NG   " + cn + " " + t);
+            }
+        }
+    }
+    private static void hookShareDiag2(ClassLoader cl) {
+        try {
+            XposedBridge.hookAllMethods(cl.loadClass("com.facebook.react.modules.share.ShareModule"), "open", new XC_MethodHook() {
+                protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object[] as = p.args;
+                        String s = as != null && as.length > 1 ? String.valueOf(as[1]) : "";
+                        log("分享RN：" + (s.length() > 300 ? s.substring(0, 300) : s));
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            log("OK   ShareModule#open");
+        } catch (Throwable t) {
+            log("NG   ShareModule#open " + t);
+        }
+        try {
+            XposedBridge.hookAllMethods(android.app.Activity.class, "onActivityResult", new XC_MethodHook() {
+                protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object[] as = p.args;
+                        if (as == null || as.length < 2) {
+                            return;
+                        }
+                        int rc = ((Integer) as[0]).intValue();
+                        int res = ((Integer) as[1]).intValue();
+                        String act = p.thisObject.getClass().getSimpleName();
+                        if (shareSeen.add(act + ":" + rc + ":" + res) && shareSeen.size() < 60) {
+                            log("分享回调：" + act + " req=" + rc + " res=" + res);
+                        }
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            log("OK   Activity#onActivityResult(分享回调)");
+        } catch (Throwable t) {
+            log("NG   Activity#onActivityResult " + t);
+        }
+    }
+    private static void hookWxShare(ClassLoader cl) {
+        String[] cls = {"com.tencent.mm.opensdk.openapi.WXApiImplV10", "com.tencent.tauth.Tencent"};
+        String[] mns = {"sendReq", "shareToQQ", "shareToQzone"};
+        for (int i = 0; i < cls.length; i++) {
+            for (String mn : mns) {
+                try {
+                    XposedBridge.hookAllMethods(cl.loadClass(cls[i]), mn, new XC_MethodHook() {
+                        protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                            try {
+                                StringBuilder sb = new StringBuilder();
+                                StackTraceElement[] st = Thread.currentThread().getStackTrace();
+                                for (int k = 2; k < st.length && k < 8; k++) {
+                                    sb.append(st[k].getClassName().substring(st[k].getClassName().lastIndexOf('.') + 1)).append('.').append(st[k].getMethodName()).append(" | ");
+                                }
+                                log("微信分享：" + p.method.getName() + " => " + p.getResult() + " 调用链 " + sb);
+                            } catch (Throwable t) {
+                            }
+                        }
+                    });
+                    log("OK   " + cls[i] + "#" + mn);
+                } catch (Throwable t) {
+                    log("NG   " + cls[i] + "#" + mn);
+                }
+            }
+        }
+    }
+    private static void hookShareDiag3(ClassLoader cl) {
+        try {
+            Class<?> c = cl.loadClass("cn.ninebot.moment.MomentsProviderImpl");
+            for (java.lang.reflect.Method mm : c.getDeclaredMethods()) {
+                try {
+                    XposedBridge.hookAllMethods(c, mm.getName(), new XC_MethodHook() {
+                        protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                            try {
+                                Object[] as = p.args;
+                                StringBuilder sb = new StringBuilder();
+                                for (int i = 0; i < (as == null ? 0 : as.length) && i < 3; i++) {
+                                    String v = String.valueOf(as[i]);
+                                    sb.append(v.length() > 60 ? v.substring(0, 60) : v).append('|');
+                                }
+                                log("分享流程：MomentsProviderImpl#" + p.method.getName() + "(" + sb + ")");
+                            } catch (Throwable t) {
+                            }
+                        }
+                    });
+                } catch (Throwable ig) {
+                }
+            }
+            log("OK   MomentsProviderImpl 全部方法");
+        } catch (Throwable t) {
+            log("NG   MomentsProviderImpl " + t);
+        }
+        try {
+            XposedBridge.hookAllMethods(android.content.ContextWrapper.class, "startActivity", new XC_MethodHook() {
+                protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        Object it = p.args != null && p.args.length > 0 ? p.args[0] : null;
+                        if (!(it instanceof android.content.Intent)) {
+                            return;
+                        }
+                        android.content.Intent in = (android.content.Intent) it;
+                        String comp = String.valueOf(in.getComponent());
+                        String pkg = String.valueOf(in.getPackage());
+                        String s = comp + " " + pkg;
+                        if (s.indexOf("tencent") < 0 && s.indexOf("mm") < 0 && s.indexOf("qzone") < 0 && s.indexOf("moment") < 0) {
+                            return;
+                        }
+                        StringBuilder sb = new StringBuilder();
+                        StackTraceElement[] st = Thread.currentThread().getStackTrace();
+                        for (int k = 2; k < st.length && k < 9; k++) {
+                            sb.append(st[k].getClassName().substring(st[k].getClassName().lastIndexOf('.') + 1)).append('.').append(st[k].getMethodName()).append(" | ");
+                        }
+                        log("分享目标：" + s + " action=" + in.getAction() + " 调用链 " + sb);
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            log("OK   ContextWrapper#startActivity(分享目标)");
+        } catch (Throwable t) {
+            log("NG   startActivityForResult " + t);
+        }
+    }
+    private static void hookFakeShare(ClassLoader cl) {
+        try {
+            XposedBridge.hookAllMethods(cl.loadClass("com.tencent.mm.opensdk.channel.MMessageActV2"), "send", new XC_MethodHook() {
+                protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        if (!fakeShareOn()) {
+                            return;
+                        }
+                        p.setResult(Boolean.TRUE);
+                        shareBlocked = true;
+                        log("伪造分享：拦下微信启动（MMessageActV2#send）");
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            log("OK   MMessageActV2#send(伪造分享)");
+        } catch (Throwable t) {
+            log("NG   MMessageActV2 " + t);
+        }
+    }
+
+    static boolean fakeShareOn() {
+        String v = conf().get("fakeShare");
+        return v != null && (v.equals("1") || v.equals("true") || v.equals("on"));
+    }
+    static android.app.Activity sWebAct;
+    static volatile boolean shareBlocked;
+
+    static boolean autoShareOn() {
+        String v = conf().get("autoShare");
+        return v != null && (v.equals("1") || v.equals("true") || v.equals("on"));
+    }
+
+    private static void tapAt(final android.app.Activity act, final int x, final int y, final String tag) {
+        try {
+            final android.view.View dv = act.getWindow().getDecorView();
+            final long t0 = android.os.SystemClock.uptimeMillis();
+            final android.view.MotionEvent d = android.view.MotionEvent.obtain(t0, t0, android.view.MotionEvent.ACTION_DOWN, x, y, 0);
+            d.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            final android.view.MotionEvent u = android.view.MotionEvent.obtain(t0, t0 + 60, android.view.MotionEvent.ACTION_UP, x, y, 0);
+            u.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            dv.post(new Runnable() {
+                public void run() {
+                    dv.dispatchTouchEvent(d);
+                    dv.dispatchTouchEvent(u);
+                }
+            });
+            log("自动分享：" + tag + " (" + x + "," + y + ")");
+        } catch (Throwable t) {
+            log("自动分享：点击失败 " + tag + " " + t);
+        }
+    }
+
+    private static void hookAutoShareFlow(ClassLoader cl) {
+        startNewFlow();
+    }
+    static void openTaskCenter() {
+        try {
+            android.content.Context ctx = (android.content.Context) Class.forName("android.app.AndroidAppHelper").getMethod("currentApplication").invoke(null);
+            if (ctx == null) {
+                log("自动领取：拿不到上下文");
+                return;
+            }
+            String url = "https://h5-bj.ninebot.com/ninebotApp/#/taskCenter?immersed=1&statusbar=light&category=motor&language=zh&app_version=610114116&is_dark=0&androidStatusBarHeight=144";
+            android.content.Intent in = new android.content.Intent();
+            in.setClassName(ctx.getPackageName(), "cn.ninebot.support.web.WebActivity");
+            in.putExtra("web_url", url);
+            in.putExtra("title", "\u4efb\u52a1\u4e2d\u5fc3");
+            in.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(in);
+            final android.os.Handler h2 = new android.os.Handler(android.os.Looper.getMainLooper());
+            h2.postDelayed(new Runnable() {
+                public void run() {
+                    log("自动领取：等待脚本自行拉取成长任务");
+                }
+            }, 7000);
+            log("自动领取：已打开任务中心 H5");
+        } catch (Throwable t) {
+            log("自动领取：打开失败 " + t);
+        }
+    }
+    private static void hookWebIntent(ClassLoader cl) {
+        try {
+            XposedBridge.hookAllMethods(cl.loadClass("cn.ninebot.support.web.WebActivity"), "onCreate", new XC_MethodHook() {
+                protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        android.app.Activity a = (android.app.Activity) p.thisObject;
+                        android.content.Intent in = a.getIntent();
+                        android.os.Bundle b = in == null ? null : in.getExtras();
+                        StringBuilder sb = new StringBuilder();
+                        if (b != null) {
+                            for (String k : b.keySet()) {
+                                String v = String.valueOf(b.get(k));
+                                sb.append(k).append('=').append(v.length() > 120 ? v.substring(0, 120) : v).append(" ; ");
+                            }
+                        }
+                        log("H5页面参数：data=" + (in == null ? "" : in.getDataString()) + " extras=[" + sb + "]");
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            XposedBridge.hookAllMethods(cl.loadClass("cn.ninebot.support.web.WebActivity"), "onResume", new XC_MethodHook() {
+                protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    sWebAct = (android.app.Activity) p.thisObject;
+                }
+            });
+            log("OK   WebActivity#onCreate(参数)");
+        } catch (Throwable t) {
+            log("NG   WebActivity#onCreate " + t);
+        }
+    }
+
+    private static void hookRnIntent(ClassLoader cl) {
+        try {
+            XposedBridge.hookAllMethods(cl.loadClass("cn.ninebot.react.NBReactActivity"), "onCreate", new XC_MethodHook() {
+                protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        android.app.Activity a = (android.app.Activity) p.thisObject;
+                        android.content.Intent in = a.getIntent();
+                        StringBuilder sb = new StringBuilder();
+                        android.os.Bundle b = in == null ? null : in.getExtras();
+                        if (b != null) {
+                            for (String k : b.keySet()) {
+                                String v = String.valueOf(b.get(k));
+                                sb.append(k).append('=').append(v.length() > 200 ? v.substring(0, 200) : v).append(" ; ");
+                            }
+                        }
+                        log("RN页面参数：cls=" + a.getClass().getName() + " data=" + (in == null ? "" : in.getDataString()) + " extras=[" + sb + "]");
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            XposedBridge.hookAllMethods(cl.loadClass("cn.ninebot.react.NBReactActivity"), "onResume", new XC_MethodHook() {
+                protected void afterHookedMethod(MethodHookParam p) throws Throwable {
+                    try {
+                        android.content.Intent in = ((android.app.Activity) p.thisObject).getIntent();
+                        String route = in == null ? null : in.getStringExtra("route");
+                        if (!"MomentDetail".equals(route) || ultraArmed) {
+                            return;
+                        }
+                        if (!"1".equals(conf().get("autoShare"))) {
+                            return;
+                        }
+                        ultraArmed = true;
+                        log("极速：帖子页就绪，1.2s 后点分享");
+                        final android.os.Handler hu = new android.os.Handler(android.os.Looper.getMainLooper());
+                        hu.postDelayed(new Runnable() { public void run() { tapStep(737, 2452, "分享"); } }, 1200);
+                        hu.postDelayed(new Runnable() { public void run() { tapStep(456, 1877, "微信"); } }, 2000);
+                        hu.postDelayed(new Runnable() { public void run() { try { openTaskCenter(); } catch (Throwable t) {} } }, 2800);
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            log("OK   NBReactActivity#onResume(极速触发)");
+        } catch (Throwable t) {
+            log("NG   NBReactActivity#onCreate " + t);
+        }
+    }
+
+    static volatile boolean flowStarted;
+    static volatile boolean ultraArmed;
+
+    private static void startNewFlow() {
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        for (int i = 0; i < 20; i++) {
+            final int n = i;
+            h.postDelayed(new Runnable() {
+                public void run() {
+                    try {
+                        if (!"1".equals(conf().get("autoShare"))) {
+                            return;
+                        }
+                        if (sTopAct == null) {
+                            return;
+                        }
+                        if (flowStarted) {
+                            return;
+                        }
+                        flowStarted = true;
+                        log("自动分享：新流程启动");
+                        openPostDirect(sTopAct);
+                    } catch (Throwable t) {
+                    }
+                }
+            }, i * 700);
+        }
+    }
+
+    private static void openPostDirect(android.content.Context ctx) {
+        try {
+            String pid = conf().get("postId");
+            if (pid == null || pid.length() < 3) {
+                pid = "22716571";
+            }
+            android.content.Intent in = new android.content.Intent();
+            in.setClassName(ctx.getPackageName(), "cn.ninebot.react.NBReactActivity");
+            in.putExtra("module_name", "TimelineModule");
+            in.putExtra("from_rn", "TimelineModule");
+            in.putExtra("prePgId", "mts");
+            in.putExtra("page_location", "2");
+            in.putExtra("route", "MomentDetail");
+            in.putExtra("circle_id", pid);
+            in.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(in);
+            log("自动分享：直接打开帖子 circle_id=" + pid);
+        } catch (Throwable t) {
+            log("自动分享：打开帖子失败 " + t);
+        }
+    }
+
+    private static void exportRnBundle() {
+        try {
+            java.io.File src = new java.io.File("/data/user/0/cn.ninebot.ninebot/files/RNPackage/TrackNew");
+            java.io.File dst = new java.io.File("/sdcard/Android/data/cn.ninebot.ninebot/files/rnexport");
+            dst.mkdirs();
+            int n = copyTree(src, dst);
+            log("RN 包已导出，文件数=" + n + " -> " + dst.getAbsolutePath());
+        } catch (Throwable t) {
+            log("RN 导出失败：" + t);
+        }
+    }
+
+    private static int copyTree(java.io.File src, java.io.File dst) throws java.io.IOException {
+        java.io.File[] fs = src.listFiles();
+        int n = 0;
+        if (fs == null) {
+            return 0;
+        }
+        for (java.io.File c : fs) {
+            String p = c.getAbsolutePath();
+            if (p.indexOf("/res/") >= 0) {
+                continue;
+            }
+            java.io.File out = new java.io.File(dst, c.getName());
+            if (c.isDirectory()) {
+                out.mkdirs();
+                n += copyTree(c, out);
+                continue;
+            }
+            if (c.length() > 30L * 1024 * 1024) {
+                continue;
+            }
+            java.io.FileInputStream in = new java.io.FileInputStream(c);
+            java.io.FileOutputStream o = new java.io.FileOutputStream(out);
+            byte[] buf = new byte[65536];
+            int r;
+            while ((r = in.read(buf)) > 0) {
+                o.write(buf, 0, r);
+            }
+            in.close();
+            o.close();
+            n++;
+        }
+        return n;
+    }
+    private static final java.util.Set<String> dbSeen = new java.util.HashSet<String>();
+
+    private void hookDbDiag(final XC_LoadPackage.LoadPackageParam lp) {
+        try {
+            XposedHelpers.findAndHookMethod("android.database.sqlite.SQLiteDatabase", lp.classLoader,
+                    "openDatabase", String.class, android.database.sqlite.SQLiteDatabase.CursorFactory.class,
+                    int.class, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam p) {
+                            try {
+                                String path = (String) p.args[0];
+                                if (path == null || !dbSeen.add(path)) {
+                                    return;
+                                }
+                                Object db = p.getResult();
+                                StringBuilder sb = new StringBuilder();
+                                try {
+                                    java.lang.reflect.Method rq = db.getClass().getMethod("rawQuery",
+                                            String.class, String[].class);
+                                    Object c = rq.invoke(db,
+                                            "select name from sqlite_master where type='table'",
+                                            (Object) new String[0]);
+                                    android.database.Cursor cu = (android.database.Cursor) c;
+                                    boolean hasTrack = false;
+                                    while (cu != null && cu.moveToNext()) {
+                                        String tn = cu.getString(0);
+                                        sb.append(tn).append(',');
+                                        if ("track_result".equals(tn)) {
+                                            hasTrack = true;
+                                        }
+                                    }
+                                    if (cu != null) {
+                                        cu.close();
+                                    }
+                                    if (hasTrack) {
+                                        try {
+                                            Object c2 = rq.invoke(db,
+                                                    "select mileage,duration,max_speed,start_time from track_result"
+                                                            + " order by start_time desc limit 3",
+                                                    (Object) new String[0]);
+                                            android.database.Cursor cu2 = (android.database.Cursor) c2;
+                                            sb.append(" ROWS[");
+                                            while (cu2 != null && cu2.moveToNext()) {
+                                                sb.append(cu2.getDouble(0)).append("/")
+                                                        .append(cu2.getLong(1)).append("/")
+                                                        .append(cu2.getDouble(2)).append("/")
+                                                        .append(cu2.getLong(3)).append(";");
+                                            }
+                                            if (cu2 != null) {
+                                                cu2.close();
+                                            }
+                                            sb.append("]");
+                                        } catch (Throwable t3) {
+                                            sb.append(" ROWS_ERR:").append(t3);
+                                        }
+                                    }
+                                } catch (Throwable t2) {
+                                    sb.append("ERR:").append(t2);
+                                }
+                                log("数据库：" + path + " 表=" + sb);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            note("OK   SQLiteDatabase#openDatabase（数据库侦察）");
+        } catch (Throwable t) {
+            note("FAIL SQLiteDatabase#openDatabase（数据库侦察） -> " + t);
+        }
+    }
+    private static volatile android.app.Activity sTopAct;
+
+    private void hookAutoShare(final XC_LoadPackage.LoadPackageParam lp) {
+        try {
+            XposedHelpers.findAndHookMethod("android.app.Activity", lp.classLoader, "onResume", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        sTopAct = (android.app.Activity) p.thisObject;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            note("OK   Activity#onResume（自动分享定位）");
+        } catch (Throwable t) {
+            note("FAIL Activity#onResume（自动分享定位） -> " + t);
+        }
+        { if (true) { startNewFlow(); return; } }
+        try {
+            final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+            h.postDelayed(new Runnable() {
+                public void run() {
+                    try {
+                        if (!"1".equals(conf().get("autoShare"))) {
+                            return;
+                        }
+                        android.app.Activity a = sTopAct;
+                        if (a == null) {
+                            log("自动分享：没有前台 Activity，跳过");
+                            return;
+                        }
+                        log("自动分享：开始，点底部「发现」");
+                        h.postDelayed(new Runnable() {
+                            public void run() {
+                                tapStep(347, 2506, "发现");
+                            }
+                        }, 1000);
+                        h.postDelayed(new Runnable() {
+                            public void run() {
+                                tapStep(322, 1096, "帖子");
+                            }
+                        }, 8000);
+                        h.postDelayed(new Runnable() {
+                            public void run() {
+                                tapStep(737, 2452, "分享");
+                            }
+                        }, 16000);
+                        h.postDelayed(new Runnable() {
+                            public void run() {
+                                tapStep(456, 1877, "微信");
+                            }
+                        }, 20000);
+                        h.postDelayed(new Runnable() {
+                            public void run() {
+                                backToNinebot();
+                            }
+                        }, 22000);
+                        h.postDelayed(new Runnable() {
+                            public void run() {
+                                backToNinebot();
+                            }
+                        }, 27000);
+                        h.postDelayed(new Runnable() {
+                            public void run() {
+                                tapStep(1050, 2520, "我的");
+                            }
+                        }, 32000);
+                        h.postDelayed(new Runnable() {
+                            public void run() {
+                                tapStep(625, 1927, "任务中心");
+                            }
+                        }, 36000);
+                        h.postDelayed(new Runnable() {
+                            public void run() {
+                                tapStep(514, 808, "成长任务");
+                            }
+                        }, 47000);
+                    } catch (Throwable t) {
+                        log("自动分享失败：" + t);
+                    }
+                }
+            }, 7000);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void backToNinebot() {
+        try {
+            android.content.Context ctx = null;
+            try {
+                ctx = (android.content.Context) XposedHelpers.callStaticMethod(
+                        XposedHelpers.findClass("android.app.AndroidAppHelper", null),
+                        "currentApplication");
+            } catch (Throwable ignored) {
+            }
+            if (ctx == null) {
+                android.app.Activity a0 = sTopAct;
+                ctx = a0;
+            }
+            if (ctx == null) {
+                log("自动分享：拉回九号失败（拿不到 Context）");
+                return;
+            }
+            android.content.Intent i = ctx.getPackageManager()
+                    .getLaunchIntentForPackage("cn.ninebot.ninebot");
+            if (i == null) {
+                log("自动分享：拉回九号失败（launch intent 为空）");
+                return;
+            }
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                    | android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            ctx.startActivity(i);
+            log("自动分享：已把九号拉回前台");
+        } catch (Throwable t) {
+            log("自动分享：拉回九号失败 " + t);
+        }
+    }
+
+    private static void tapStep(final int x, final int y, final String tag) {
+        try {
+            final android.app.Activity a = sTopAct;
+            if (a == null) {
+                log("自动分享：点" + tag + " 时没有前台 Activity");
+                return;
+            }
+            final android.view.View dv = a.getWindow().getDecorView();
+            long t = android.os.SystemClock.uptimeMillis();
+            final android.view.MotionEvent d = android.view.MotionEvent.obtain(t, t,
+                    android.view.MotionEvent.ACTION_DOWN, x, y, 0);
+            final android.view.MotionEvent u = android.view.MotionEvent.obtain(t, t + 90,
+                    android.view.MotionEvent.ACTION_UP, x, y, 0);
+            d.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            u.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            boolean ok = dv.dispatchTouchEvent(d);
+            dv.postDelayed(new Runnable() {
+                public void run() {
+                    dv.dispatchTouchEvent(u);
+                }
+            }, 90);
+            log("自动分享：点" + tag + " (" + x + "," + y + ") => " + ok);
+        } catch (Throwable t) {
+            log("自动分享：点" + tag + " 失败 " + t);
+        }
+    }
+
+    private void hookNetDiag(final XC_LoadPackage.LoadPackageParam lp) {
+        try {
+            final int[] budget = new int[]{15};
+            final java.util.Set<String> seen = new java.util.HashSet<String>();
+            final boolean[] fired = new boolean[]{false};
+            XposedHelpers.findAndHookMethod("okhttp3.Request$Builder", lp.classLoader, "build",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam p) {
+                            try {
+                                if (budget[0] <= 0) {
+                                    return;
+                                }
+                                Object req = p.getResult();
+                                if (req == null) {
+                                    return;
+                                }
+                                final String u = String.valueOf(XposedHelpers.callMethod(req, "url"));
+                                if (u.indexOf("ninebot.com") < 0) {
+                                    return;
+                                }
+                                final int q = u.indexOf('?');
+                                final String key = q < 0 ? u : u.substring(0, q);
+                                final boolean hot = u.indexOf("task-center") >= 0 || u.indexOf("share") >= 0 || u.indexOf("circle") >= 0;
+                                final boolean ana = u.indexOf("snssdk") >= 0;
+                                if (!hot && !ana) {
+                                    if (budget[0] <= 0) {
+                                        return;
+                                    }
+                                    budget[0]--;
+                                }
+                                if (!ana && !seen.add(key)) {
+                                    return;
+                                }
+                                String hs = String.valueOf(XposedHelpers.callMethod(req, "headers"));
+                                if (hs.length() > 2200) {
+                                    hs = hs.substring(0, 2200) + "…";
+                                }
+                                String bodyText = "";
+                                try {
+                                    Object b = XposedHelpers.callMethod(req, "body");
+                                    if (b != null) {
+                                        Class<?> bufCls = XposedHelpers.findClass("okio.Buffer", lp.classLoader);
+                                        Object buf = bufCls.getDeclaredConstructor().newInstance();
+                                        XposedHelpers.callMethod(b, "writeTo", buf);
+                                        bodyText = String.valueOf(XposedHelpers.callMethod(buf, "readUtf8"));
+                                        final int cap = ana ? 6000 : 900;
+                                        if (bodyText.length() > cap) {
+                                            bodyText = bodyText.substring(0, cap) + "…";
+                                        }
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                                if (ana) {
+                                    log("埋点：" + u + "\nBODY=" + bodyText);
+                                } else {
+                                    log("接口侦察：" + u + "\n" + hs + (bodyText.isEmpty() ? "" : "\nBODY=" + bodyText));
+                                }
+                                if (!fired[0]) {
+                                    String uid = hdr(req, "Uid");
+                                    if (uid != null && !uid.isEmpty()) {
+                                        fired[0] = true;
+                                        sUid = uid;
+                                        sDeviceId = hdr(req, "Device-Id");
+                                        sClientVer = hdr(req, "Client-Ver");
+                                        sPlatformVer = hdr(req, "Platform-Ver");
+                                        sRegionx = hdr(req, "Regionx");
+                                        sLoginCountry = hdr(req, "Login-Country");
+                                        new Thread(new Runnable() {
+                                            public void run() {
+                                                try {
+                                                    Thread.sleep(4000);
+                                                } catch (Throwable ignored) {
+                                                }
+                                                diagTaskCall();
+                                            }
+                                        }).start();
+                                    }
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            note("OK   okhttp3.Request$Builder#build（接口侦察）");
+        } catch (Throwable t) {
+            note("FAIL okhttp3.Request$Builder#build（接口侦察） -> " + t);
+        }
+    }
+
+    // =========================================================================
+    // 任务接口试验（临时，验证 app-api 能否直接调用）
+    // =========================================================================
+    static volatile String sUid, sDeviceId, sClientVer, sPlatformVer, sRegionx, sLoginCountry;
+
+    static String hdr(Object req, String name) {
+        try {
+            Object hdrs = XposedHelpers.callMethod(req, "headers");
+            Object v = XposedHelpers.callMethod(hdrs, "get", name);
+            return v == null ? null : String.valueOf(v);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static String nz(String s, String d) {
+        return s == null || s.isEmpty() ? d : s;
+    }
+
+    static byte[] readAllStream(java.io.InputStream is) throws java.io.IOException {
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            bo.write(buf, 0, n);
+        }
+        is.close();
+        return bo.toByteArray();
+    }
+
+    static String diagPost(String url, String body) {
+        return diagPost(url, body, "application/json; charset=utf-8");
+    }
+
+    static String diagPost(String url, String body, String ctype) {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setRequestMethod("POST");
+            c.setRequestProperty("Platform", "Android");
+            c.setRequestProperty("Platform-Ver", nz(sPlatformVer, "16"));
+            c.setRequestProperty("Client-Ver", nz(sClientVer, "610114116"));
+            c.setRequestProperty("Service-Time", String.valueOf(System.currentTimeMillis()));
+            c.setRequestProperty("Language", "zh");
+            c.setRequestProperty("Sys-Language", "zh-cn");
+            c.setRequestProperty("Request-Id", java.util.UUID.randomUUID().toString().replace("-", ""));
+            c.setRequestProperty("Business-Type", "1");
+            c.setRequestProperty("Regionx", nz(sRegionx, "bj"));
+            c.setRequestProperty("Login-Country", nz(sLoginCountry, "CN"));
+            c.setRequestProperty("Uid", nz(sUid, ""));
+            c.setRequestProperty("Device-Id", nz(sDeviceId, ""));
+            c.setRequestProperty("Content-Type", ctype);
+            c.setRequestProperty("Accept", "application/json");
+            byte[] b = body.getBytes("UTF-8");
+            c.setDoOutput(true);
+            c.setFixedLengthStreamingMode(b.length);
+            java.io.OutputStream os = c.getOutputStream();
+            os.write(b);
+            os.flush();
+            os.close();
+            int code = c.getResponseCode();
+            java.io.InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            String r = is == null ? "" : new String(readAllStream(is), "UTF-8");
+            return code + " " + (r.length() > 500 ? r.substring(0, 500) : r);
+        } catch (Throwable t) {
+            return "ERR " + t;
+        }
+    }
+
+    static void diagTaskCall() {
+        final String taskId = "1823622692036079618";
+        final String base = "https://cn-cbu-gateway.ninebot.com/app-api/task-center/v1/finish";
+        log("任务接口试验：uid=" + sUid + " dev=" + sDeviceId);
+        String[][] trials = new String[][]{
+                {"json-str", "{\"taskId\":\"" + taskId + "\"}", "application/json; charset=utf-8"},
+                {"json-num", "{\"taskId\":" + taskId + "}", "application/json; charset=utf-8"},
+                {"json-typed", "{\"taskId\":\"" + taskId + "\",\"typeCode\":2}", "application/json; charset=utf-8"},
+                {"form", "taskId=" + taskId, "application/x-www-form-urlencoded"}
+        };
+        for (int i = 0; i < trials.length; i++) {
+            log("finish[" + trials[i][0] + "] → " + diagPost(base, trials[i][1], trials[i][2]));
+        }
+    }
+
     // =========================================================================
     // 日志 / 提示
     // =========================================================================
     static void note(String s) {
         hookLog.add(s);
     }
-
     static void log(String msg) {
         String line = TAG + msg;
         try {

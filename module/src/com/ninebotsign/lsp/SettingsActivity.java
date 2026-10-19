@@ -67,7 +67,7 @@ public class SettingsActivity extends Activity {
     private static final int RED = 0xFFE64340;
 
     /** 版本号（与 AndroidManifest 的 versionName 保持一致） */
-    private static final String VER = "2.12";
+    private static final String VER = "2.13";
 
     /** 项目主页 */
     private static final String REPO = "https://github.com/qwe2251518/ninebot-sign-lsp";
@@ -86,6 +86,9 @@ public class SettingsActivity extends Activity {
     private Switch nitroOn;
     /** 界面文字：有效期显示为 9999 年（纯显示，不碰真实数据） */
     private Switch fakeExpiryOn;
+    private Switch autoShareSw;
+    private Switch fakeShareSw;
+    private android.widget.EditText postIdIn;
     /**
      * 这两个开关「这次被动过」的标记：没动过就按 conf 里原来的值原样带上，
      * 一个从来没设过的（空值）就不干预车上的设置。
@@ -472,6 +475,37 @@ public class SettingsActivity extends Activity {
                         + "不改任何真实数据，也不影响能不能用。",
                 fakeExpiryOn));
 
+        LinearLayout nC = section(root, "自动领 N币");
+        autoShareSw = mkSwitch();
+        autoShareSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
+                if (!loading) {
+                    save(true);
+                }
+            }
+        });
+        nC.addView(row(Glyph.INFO, "自动分享并领取", "打开九号后自己走一遍「分享到微信」并领取当天的 N 币；微信不会真的弹出来。", autoShareSw));
+        fakeShareSw = mkSwitch();
+        fakeShareSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
+                if (!loading) {
+                    save(true);
+                }
+            }
+        });
+        nC.addView(row(Glyph.INFO, "伪造分享（不打开微信）", "点分享后直接算成功，不拉起微信、也不会真的发出去。", fakeShareSw));
+        postIdIn = new android.widget.EditText(this);
+        postIdIn.setHint("自定义帖子 ID（默认 22716571）");
+        postIdIn.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        postIdIn.setOnFocusChangeListener(new android.view.View.OnFocusChangeListener() {
+            public void onFocusChange(android.view.View v, boolean hasFocus) {
+                if (!hasFocus && !loading) {
+                    save(true);
+                }
+            }
+        });
+        nC.addView(postIdIn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
         // 关于
         LinearLayout c4 = section(root, "关于");
         c4.addView(row(Glyph.INFO, "项目主页", REPO, null));
@@ -561,6 +595,15 @@ public class SettingsActivity extends Activity {
         }
         nitroTouched = false;
         // 界面文字：有效期显示为 9999 年（默认关）
+        if (autoShareSw != null) {
+            autoShareSw.setChecked("1".equals(p.getString("autoShare", "0")));
+        }
+        if (fakeShareSw != null) {
+            fakeShareSw.setChecked("1".equals(p.getString("fakeShare", "0")));
+        }
+        if (postIdIn != null) {
+            postIdIn.setText(p.getString("postId", "22716571"));
+        }
         if (fakeExpiryOn != null) {
             fakeExpiryOn.setChecked("1".equals(p.getString("fakeExpiry", "0")));
         }
@@ -669,6 +712,9 @@ public class SettingsActivity extends Activity {
         // 仪表修复开关
         m.put("dashFix", dashOn != null && dashOn.isChecked() ? "1" : "0");
         // 界面文字：有效期显示为 9999 年（0/1 都写；注入端只做显示层替换）
+        m.put("autoShare", autoShareSw != null && autoShareSw.isChecked() ? "1" : "0");
+        m.put("fakeShare", fakeShareSw != null && fakeShareSw.isChecked() ? "1" : "0");
+        m.put("postId", postIdIn != null && postIdIn.getText().toString().trim().length() > 0 ? postIdIn.getText().toString().trim() : "22716571");
         m.put("fakeExpiry", fakeExpiryOn != null && fakeExpiryOn.isChecked() ? "1" : "0");
         // 「打开仪表盘」的一次性请求：带着它一起保存，界面每次整份重写时才不会把它抹掉。
         // 只带 60 秒内的（注入端也只认 60 秒内的），过期的顺手清掉，免得文件里留一行死值。

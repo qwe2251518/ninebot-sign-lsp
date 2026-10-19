@@ -80,6 +80,10 @@ public final class ConfText {
         if (od.length() > 0) {
             sb.append("openDash=").append(od).append('\n');
         }
+        sb.append("autoShare=").append(on(m.get("autoShare")) ? "1" : "0").append('\n');
+        sb.append("fakeShare=").append(on(m.get("fakeShare")) ? "1" : "0").append('\n');
+        String pid0 = m.get("postId");
+        sb.append("postId=").append(pid0 == null || pid0.trim().length() == 0 ? "22716571" : pid0.trim()).append('\n');
         return sb.toString();
     }
 

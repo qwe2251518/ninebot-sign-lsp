@@ -40,7 +40,7 @@ public class ConfProvider extends ContentProvider {
             // 「打开仪表盘（在手机上）」的一次性请求（值是时间戳）。必须列在这里：真机 01:04
             // 日志「来源=内容提供者」说明注入进程读不到模块的 SharedPreferences，只能靠这条
             // 通道拿到界面的设置——不带上的话按钮写的请求永远传不到九号进程。
-            "openDash"};
+            "openDash", "autoShare", "fakeShare", "postId"};
 
     public boolean onCreate() {
         return true;
