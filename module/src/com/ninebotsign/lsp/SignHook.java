@@ -4893,9 +4893,9 @@ public class SignHook implements IXposedHookLoadPackage {
                         ultraArmed = true;
                         log("极速：帖子页就绪，1.2s 后点分享");
                         final android.os.Handler hu = new android.os.Handler(android.os.Looper.getMainLooper());
-                        hu.postDelayed(new Runnable() { public void run() { tapStep(737, 2452, "分享"); } }, 1200);
-                        hu.postDelayed(new Runnable() { public void run() { tapStep(456, 1877, "微信"); } }, 2000);
-                        hu.postDelayed(new Runnable() { public void run() { try { openTaskCenter(); } catch (Throwable t) {} } }, 2800);
+                        hu.postDelayed(new Runnable() { public void run() { tapStep(737, 2452, "分享"); } }, 2300);
+                        hu.postDelayed(new Runnable() { public void run() { tapStep(456, 1877, "微信"); } }, 3300);
+                        hu.postDelayed(new Runnable() { public void run() { try { openTaskCenter(); } catch (Throwable t) {} } }, 4300);
                     } catch (Throwable t) {
                     }
                 }
