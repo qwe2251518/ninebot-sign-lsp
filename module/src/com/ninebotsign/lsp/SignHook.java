@@ -65,6 +65,7 @@ public class SignHook implements IXposedHookLoadPackage {
 
     static volatile Context appCtx;
     static volatile boolean isMainProcess;
+    static volatile boolean modCheckDone;
     static volatile boolean appStarted;
 
     static volatile String deviceId;
@@ -124,16 +125,13 @@ public class SignHook implements IXposedHookLoadPackage {
         hookWebIntent(lp.classLoader);
         hookDialogs();
         hookActivityDiag();
+        hookShareIntent();
         hookFakeShare(lp.classLoader);
         hookAutoShareFlow(lp.classLoader);
         hookFakeExpiry(lp);
         hookAutoShare(lp);
         hookRnIntent(lp.classLoader);
-        autoCheckNewVersion();
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
-            public void run() {
-            }
-        }, 12000);
+
 
         hook(lp, "cn.ninebot.commonlibs.nbnet.BodyParametersProvider", "setDeviceId",
                 new Arg0Saver(new Sink() {
@@ -355,7 +353,7 @@ public class SignHook implements IXposedHookLoadPackage {
                 new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam p) {
-                        log("JS->Android: " + clip(str(p.args, 0), 400));
+                        vlog("JS->Android: " + clip(str(p.args, 0), 400));
                     }
                 });
         hook(lp, "cn.ninebot.support.web.JsInterfaceImpl", "callUnifiedMethod",
@@ -366,7 +364,7 @@ public class SignHook implements IXposedHookLoadPackage {
                         for (int i = 0; i < p.args.length; i++) {
                             sb.append(" a").append(i).append('=').append(clip(str(p.args, i), 200));
                         }
-                        log(sb.toString());
+                        vlog(sb.toString());
                     }
                 });
 
@@ -383,7 +381,7 @@ public class SignHook implements IXposedHookLoadPackage {
                         webUrl = u;
                         synchronized (seenWebUrls) {
                             if (seenWebUrls.size() < 15 && seenWebUrls.add(u)) {
-                                log("loadUrl: " + clip(u, 400));
+                                vlog("loadUrl: " + clip(u, 400));
                             }
                         }
                     }
@@ -420,6 +418,7 @@ public class SignHook implements IXposedHookLoadPackage {
                             appStarted = true;
                             log("应用 onCreate，模块开始待命");
                             selfCheckLater();
+                            autoCheckLater(2000L);
                         }
                     });
             note("Instrumentation#callApplicationOnCreate 已挂");
@@ -462,6 +461,7 @@ public class SignHook implements IXposedHookLoadPackage {
                                 log("Application#onCreate 兜住上下文");
                             }
                             appStarted = true;
+                            autoCheckLater(3000L);
                         }
                     });
             note("Application#onCreate 已挂（上下文兜底）");
@@ -479,11 +479,11 @@ public class SignHook implements IXposedHookLoadPackage {
                 }
                 if (token == null && authHeader == null && rnToken == null && passportToken == null) {
                     String pn = procName();
-                    log("提示：本进程（" + pn + "）25 秒内未捕获到任何 token。");
                     if (!"cn.ninebot.ninebot".equals(pn)) {
-                        log("本进程不是主进程 —— 辅助进程本来就不建网络层、不存 token，"
-                                + "出现这行是正常的，可以忽略。");
+                        vlog("辅助进程（" + pn + "）本来就不建网络层、不存 token，跳过自检");
+                        return;
                     }
+                    log("提示：本进程（" + pn + "）25 秒内未捕获到任何 token。");
                     log("已挂载的 hook 清单：");
                     for (String s : hookLog) {
                         log("   [" + s + "]");
@@ -523,6 +523,10 @@ public class SignHook implements IXposedHookLoadPackage {
     static final long RETRY_INTERVAL_MS = 120000L;
 
     static void maybeSign() {
+        if (!isMainProcess) {
+            return;
+        }
+
 
         syncUiConf();
 
@@ -1255,72 +1259,24 @@ public class SignHook implements IXposedHookLoadPackage {
                         out1.close();
                         in1.close();
                         bgBmp = android.graphics.BitmapFactory.decodeFile(priv, o2);
-                        log("\u80cc\u666f\u56fe\uff1a\u5df2\u81ea\u590d\u5236\u5230\u79c1\u6709\u76ee\u5f55 -> " + (bgBmp == null ? "\u4ecd\u5931\u8d25" : "OK"));
+                        vlog("\u80cc\u666f\u56fe\uff1a\u5df2\u81ea\u590d\u5236\u5230\u79c1\u6709\u76ee\u5f55 -> " + (bgBmp == null ? "\u4ecd\u5931\u8d25" : "OK"));
                     }
                 } catch (Throwable t) {
-                    log("\u80cc\u666f\u56fe\uff1a\u81ea\u590d\u5236\u5931\u8d25 " + t);
+                    vlog("\u80cc\u666f\u56fe\uff1a\u81ea\u590d\u5236\u5931\u8d25 " + t);
                 }
             }
             if (bgBmp != null) {
-                log("背景图：已解码 " + bgBmp.getWidth() + "x" + bgBmp.getHeight());
+                vlog("背景图：已解码 " + bgBmp.getWidth() + "x" + bgBmp.getHeight());
             }
             return bgBmp;
         } catch (Throwable t) {
-            log("背景图：解码失败 " + t);
+            vlog("背景图：解码失败 " + t);
             return null;
         }
     }
 
     private void hookBgImage(final XC_LoadPackage.LoadPackageParam lp) {
         try {
-            XposedHelpers.findAndHookMethod(android.widget.ImageView.class, "setImageDrawable",
-                    android.graphics.drawable.Drawable.class, new XC_MethodHook() {
-                        protected void afterHookedMethod(MethodHookParam p) {
-                            try {
-                                Object o = p.thisObject;
-                                if (!(o instanceof android.widget.ImageView)) {
-                                    return;
-                                }
-                                final android.widget.ImageView iv = (android.widget.ImageView) o;
-                                if ("bgCustom".equals(iv.getTag())) {
-                                    return;
-                                }
-                                if (!bgImgEnabled()) {
-                                    return;
-                                }
-                                if (iv.getWidth() <= 0 || iv.getHeight() <= 0) {
-                                    iv.post(new Runnable() {
-                                        public void run() {
-                                            try {
-                                                applyBg(iv);
-                                            } catch (Throwable t) {
-                                            }
-                                        }
-                                    });
-                                    return;
-                                }
-                                applyBg(iv);
-                            } catch (Throwable t) {
-                            }
-                        }
-                    });
-            try {
-                XposedHelpers.findAndHookMethod(android.view.View.class, "setBackgroundDrawable",
-                        android.graphics.drawable.Drawable.class, new XC_MethodHook() {
-                            protected void afterHookedMethod(MethodHookParam p) {
-                                try {
-                                    Object o = p.thisObject;
-                                    if (!(o instanceof android.view.View)) {
-                                        return;
-                                    }
-                                    applyBgView((android.view.View) o);
-                                } catch (Throwable t) {
-                                }
-                            }
-                        });
-            } catch (Throwable t) {
-                log("背景图：容器背景钩子失败 " + t);
-            }
             try {
                 XposedHelpers.findAndHookMethod(android.app.Activity.class, "onResume", new XC_MethodHook() {
                     protected void afterHookedMethod(MethodHookParam p) {
@@ -1347,7 +1303,7 @@ public class SignHook implements IXposedHookLoadPackage {
                     }
                 });
             } catch (Throwable t) {
-                log("背景图：Activity.onResume 钩子失败 " + t);
+                vlog("背景图：Activity.onResume 钩子失败 " + t);
             }
             try {
                 XposedHelpers.findAndHookMethod(android.app.Instrumentation.class, "callActivityOnResume",
@@ -1366,11 +1322,11 @@ public class SignHook implements IXposedHookLoadPackage {
                                             public void run() {
                                                 try {
                                                     if (apiProbeOn()) {
-                                                        log("背景图：触发 walk " + act.getClass().getSimpleName() + " en=" + bgImgEnabled());
+                                                        vlog("背景图：触发 walk " + act.getClass().getSimpleName() + " en=" + bgImgEnabled());
                                                     }
                                                     walkBg(dv);
                                                 } catch (Throwable t) {
-                                                    log("背景图：walk 异常 " + t);
+                                                    vlog("背景图：walk 异常 " + t);
                                                 }
                                             }
                                         }, dd);
@@ -1380,8 +1336,10 @@ public class SignHook implements IXposedHookLoadPackage {
                             }
                         });
                 log("OK   背景图 Instrumentation 钩子已装");
+            hookBackdropClear();
+            hookHeaderImageClear();
             } catch (Throwable t) {
-                log("背景图：Instrumentation 钩子失败 " + t);
+                vlog("背景图：Instrumentation 钩子失败 " + t);
             }
             try {
                 Class<?> vri = Class.forName("android.view.ViewRootImpl");
@@ -1402,10 +1360,10 @@ public class SignHook implements IXposedHookLoadPackage {
                                 dv.postDelayed(new Runnable() {
                                     public void run() {
                                         try {
-                                            log("背景图：ViewRoot 触发 " + dv.getClass().getSimpleName() + " en=" + bgImgEnabled());
+                                            vlog("背景图：ViewRoot 触发 " + dv.getClass().getSimpleName() + " en=" + bgImgEnabled());
                                             walkBg(dv);
                                         } catch (Throwable t) {
-                                            log("背景图：ViewRoot walk 异常 " + t);
+                                            vlog("背景图：ViewRoot walk 异常 " + t);
                                         }
                                     }
                                 }, dd);
@@ -1416,7 +1374,7 @@ public class SignHook implements IXposedHookLoadPackage {
                 });
                 log("OK   背景图 ViewRootImpl 钩子已装");
             } catch (Throwable t) {
-                log("背景图：ViewRootImpl 钩子失败 " + t);
+                vlog("背景图：ViewRootImpl 钩子失败 " + t);
             }
             try {
                 Class<?> at = Class.forName("android.app.ActivityThread");
@@ -1438,10 +1396,10 @@ public class SignHook implements IXposedHookLoadPackage {
                                 dv.postDelayed(new Runnable() {
                                     public void run() {
                                         try {
-                                            log("背景图：ActivityThread 触发 " + act.getClass().getSimpleName() + " en=" + bgImgEnabled());
+                                            vlog("背景图：ActivityThread 触发 " + act.getClass().getSimpleName() + " en=" + bgImgEnabled());
                                             walkBg(dv);
                                         } catch (Throwable t) {
-                                            log("背景图：AT walk 异常 " + t);
+                                            vlog("背景图：AT walk 异常 " + t);
                                         }
                                     }
                                 }, dd);
@@ -1452,7 +1410,7 @@ public class SignHook implements IXposedHookLoadPackage {
                 });
                 log("OK   背景图 ActivityThread 钩子已装");
             } catch (Throwable t) {
-                log("背景图：ActivityThread 钩子失败 " + t);
+                vlog("背景图：ActivityThread 钩子失败 " + t);
             }
             log("OK   背景图钩子已装");
         } catch (Throwable t) {
@@ -1500,89 +1458,351 @@ public class SignHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static void applyBgView(android.view.View v) {
+    /** Anchor ids of the vehicle (device) page header: they only exist on that page. */
+    private static void hookHeaderImageClear() {
         try {
-            if (v == null || "bgCustom".equals(v.getTag())) {
-                return;
+            XposedHelpers.findAndHookMethod(android.widget.ImageView.class, "setImageDrawable",
+                    android.graphics.drawable.Drawable.class, new XC_MethodHook() {
+                        protected void beforeHookedMethod(MethodHookParam p) {
+                            try {
+                                if (p.args[0] == null) {
+                                    return;
+                                }
+                                Object o = p.thisObject;
+                                if (!(o instanceof android.view.View)) {
+                                    return;
+                                }
+                                android.view.View v = (android.view.View) o;
+                                android.view.View page = bgPageView;
+                                if (page == null || v == page || !bgUnder(v, page)) {
+                                    return;
+                                }
+                                String idn = bgResName(v);
+                                if ("vHeadBg".equals(idn) || "ivBg".equals(idn)) {
+                                    p.args[0] = null;
+                                }
+                            } catch (Throwable t) {
+                            }
+                        }
+                    });
+        } catch (Throwable t) {
+        }
+    }
+    private static void hookBackdropClear() {
+        try {
+            XposedHelpers.findAndHookMethod(android.view.View.class, "setBackgroundDrawable",
+                    android.graphics.drawable.Drawable.class, new XC_MethodHook() {
+                        protected void beforeHookedMethod(MethodHookParam p) {
+                            try {
+                                Object o = p.thisObject;
+                                if (!(o instanceof android.view.View)) {
+                                    return;
+                                }
+                                android.view.View v = (android.view.View) o;
+                                android.view.View page = bgPageView;
+                                if (page == null || v == page || !bgUnder(v, page)) {
+                                    return;
+                                }
+                                if (v.getWidth() < page.getWidth() * 0.95f
+                                        || v.getHeight() < page.getHeight() * 0.5f) {
+                                    return;
+                                }
+                                Object d = p.args[0];
+                                if (d == null) {
+                                    return;
+                                }
+                                String dn = d.getClass().getSimpleName();
+                                if (!"ColorDrawable".equals(dn) && !"LayerDrawable".equals(dn)) {
+                                    return;
+                                }
+                                p.args[0] = null;
+                                vlog("\u80cc\u666f\u56fe\uff1a\u62ff\u6389\u906e\u6321\u5c42 " + dn);
+                            } catch (Throwable t) {
+                            }
+                        }
+                    });
+        } catch (Throwable t) {
+            vlog("\u80cc\u666f\u56fe\uff1a\u906e\u6321\u5c42\u94a9\u5b50\u5931\u8d25 " + t);
+        }
+    }
+
+    private static boolean bgUnder(android.view.View v, android.view.View page) {
+        android.view.ViewParent p = v.getParent();
+        int guard = 0;
+        while (p instanceof android.view.View && guard++ < 40) {
+            if (p == page) {
+                return true;
             }
-            if (v instanceof android.widget.ImageView) {
-                return;
+            p = p.getParent();
+        }
+        return false;
+    }
+
+    static volatile android.view.View bgPageView;
+
+    private static void bgReClear() {
+        android.view.View p = bgPageView;
+        if (p != null) {
+            bgClearBackdrop(p, p);
+        }
+    }
+    private static final String[] BG_ANCHOR_IDS = {"vHeadBg", "ivBg"};
+
+    private static android.view.View bgFindAnchor(android.view.View v, int depth) {
+        android.view.View f = null;
+        try {
+            if (v == null || depth > 40) {
+                return null;
             }
-            if (!(v instanceof android.view.ViewGroup)) {
-                return;
-            }
-            if (!bgImgEnabled()) {
-                return;
-            }
-            int w = v.getWidth();
-            int h = v.getHeight();
-            if (w <= 0 || h <= 0) {
-                return;
-            }
-            android.util.DisplayMetrics dm = v.getResources().getDisplayMetrics();
-            if (w >= 700 && h >= 400 && bgHits == 0) {
-                log("\u80cc\u666f\u56fe\uff1a\u5019\u9009 " + v.getClass().getName() + " " + w + "x" + h + " \u5c4f=" + dm.widthPixels + "x" + dm.heightPixels);
-            }
-            String nm1 = null;
-            try {
-                int id1 = v.getId();
-                if (id1 != 0 && id1 != -1) {
-                    nm1 = v.getResources().getResourceEntryName(id1);
-                }
-            } catch (Throwable t) {
-            }
-            String cn0 = v.getClass().getSimpleName();
-            boolean sc0 = cn0 != null && (cn0.contains("ScrollView") || cn0.contains("RecyclerView"));
-            if (sc0) {
-                return;
-            }
-            boolean gate1 = w >= dm.widthPixels * 0.9f && h >= dm.heightPixels * 0.5f;
-            if (!gate1) {
-                try {
-                    android.view.ViewParent par1 = v.getParent();
-                    if (par1 instanceof android.view.View) {
-                        String pn1 = par1.getClass().getSimpleName();
-                        gate1 = pn1 != null && pn1.contains("ScrollView");
+            String idn = bgResName(v);
+            if (idn != null) {
+                for (int i = 0; i < BG_ANCHOR_IDS.length; i++) {
+                    if (BG_ANCHOR_IDS[i].equals(idn)) {
+                        return v;
                     }
-                } catch (Throwable t) {
                 }
             }
-            if (!gate1 && h > dm.heightPixels * 6 / 5) {
-                gate1 = true;
-            }
-            if (!gate1) {
-                return;
-            }
-            android.graphics.Bitmap b = bgBitmap();
-            if (b == null) {
-                if (bgHits == 0) {
-                    log("\u80cc\u666f\u56fe\uff1a\u89e3\u7801\u5931\u8d25 path=" + conf().get("bgImagePath"));
+            if (v instanceof android.view.ViewGroup) {
+                android.view.ViewGroup g = (android.view.ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    f = bgFindAnchor(g.getChildAt(i), depth + 1);
+                    if (f != null) {
+                        return f;
+                    }
                 }
+            }
+        } catch (Throwable t) {
+        }
+        return null;
+    }
+
+    /** One page root: the page inside the ViewPager, or the direct child of android.R.id.content. */
+    private static android.view.View bgPageRoot(android.view.View v) {
+        android.view.View cur = v;
+        try {
+            int guard = 0;
+            while (cur != null && guard++ < 40) {
+                android.view.ViewParent par = cur.getParent();
+                if (!(par instanceof android.view.View)) {
+                    return null;
+                }
+                android.view.View pv = (android.view.View) par;
+                String pn = pv.getClass().getSimpleName();
+                if (pn != null && pn.indexOf("RecyclerView") >= 0) {
+                    android.view.ViewParent pp = pv.getParent();
+                    if (pp instanceof android.view.View
+                            && ((android.view.View) pp).getClass().getSimpleName().indexOf("ViewPager") >= 0) {
+                        return cur;
+                    }
+                }
+                if ("content".equals(bgResName(pv))) {
+                    return cur;
+                }
+                cur = pv;
+            }
+        } catch (Throwable t) {
+        }
+        return null;
+    }
+
+    /**
+     * Paint ONE fixed background layer on the vehicle page only: the page root does not scroll,
+     * so the image stays put while the content above it scrolls. Other pages are left untouched.
+     */
+    /** Opaque backdrop of the app would hide our fixed layer: clear the page-sized ones only. */
+    private static void bgClearBackdrop(android.view.View root, android.view.View page) {
+        try {
+            int pw = page.getWidth();
+            int ph = page.getHeight();
+            if (pw <= 0 || ph <= 0) {
                 return;
             }
-            v.setTag("bgCustom");
-            bgHits++;
-            v.setBackgroundDrawable(new BgDrawable(b));
-            if (apiProbeOn()) {
-                log("背景图：已给容器上背景 view=" + w + "x" + h);
+            bgClearWalk(root, page, pw, ph, 0);
+        } catch (Throwable t) {
+        }
+    }
+
+    private static void bgClearWalk(android.view.View v, android.view.View page, int pw, int ph, int depth) {
+        try {
+            if (v == null || depth > 40) {
+                return;
+            }
+            if (v != page) {
+                int w = v.getWidth();
+                int h = v.getHeight();
+                String idn = bgResName(v);
+                if (idn != null && "vHeadBg".equals(idn) && v instanceof android.widget.ImageView) {
+                    ((android.widget.ImageView) v).setImageDrawable(null);
+                    vlog("\u80cc\u666f\u56fe\uff1a\u6e05\u6389 vHeadBg \u7684\u56fe");
+                } else if (idn != null && "ivBg".equals(idn) && v instanceof android.widget.ImageView) {
+                    ((android.widget.ImageView) v).setImageDrawable(null);
+                    vlog("\u80cc\u666f\u56fe\uff1a\u6e05\u6389 ivBg \u7684\u56fe");
+                } else if (w >= pw * 0.95f && h >= ph * 0.5f && v.getBackground() != null) {
+                    android.graphics.drawable.Drawable d = v.getBackground();
+                    String dn = d.getClass().getSimpleName();
+                    if (dn != null && (dn.equals("ColorDrawable") || dn.equals("LayerDrawable")
+                            || dn.equals("GradientDrawable") || dn.endsWith("BitmapDrawable"))) {
+                        v.setBackground(null);
+                        vlog("\u80cc\u666f\u56fe\uff1a\u6e05\u6389\u906e\u6321\u5c42 " + v.getClass().getSimpleName()
+                                + " " + w + "x" + h + " bg=" + dn);
+                    }
+                }
+            }
+            if (v instanceof android.view.ViewGroup) {
+                android.view.ViewGroup g = (android.view.ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    bgClearWalk(g.getChildAt(i), page, pw, ph, depth + 1);
+                }
             }
         } catch (Throwable t) {
         }
     }
 
-    private static int bgHits = 0;
+    private static void walkBgFixed(android.view.View root) {
+        try {
+            android.view.View anchor = bgFindAnchor(root, 0);
+            if (anchor == null) {
+                vlog("\u80cc\u666f\u56fe\uff1a\u5f53\u524d\u9875\u9762\u4e0d\u662f\u8bbe\u5907\u9875\uff0c\u4e0d\u52a8");
+                return;
+            }
+            android.view.View page = bgPageRoot(anchor);
+            if (page == null) {
+                vlog("\u80cc\u666f\u56fe\uff1a\u6ca1\u627e\u5230\u9875\u9762\u6839\u8282\u70b9");
+                return;
+            }
+            if ("bgFixed".equals(page.getTag())) {
+                return;
+            }
+            android.graphics.Bitmap b = bgBitmap();
+            if (b == null) {
+                return;
+            }
+            page.setTag("bgFixed");
+            bgPageView = page;
+            page.setBackground(new BgDrawable(b));
+            bgClearBackdrop(page, page);
+            page.postDelayed(new Runnable() {
+                public void run() {
+                    try {
+                        bgReClear();
+                    } catch (Throwable t) {
+                    }
+                }
+            }, 900L);
+            log("\u80cc\u666f\u56fe\uff1a\u8bbe\u5907\u9875\u56fa\u5b9a\u80cc\u666f\u5c42\u5df2\u88c5\u4e0a "
+                    + page.getClass().getSimpleName() + " " + page.getWidth() + "x" + page.getHeight());
+        } catch (Throwable t) {
+        }
+    }
+
+    /** 调试用：把当前页面整棵 View 树写成 dump-ui.txt，用来搞清楚九号各个页面的层级 */
+    private static final java.util.HashMap<String, Integer> uiDumped = new java.util.HashMap<String, Integer>();
+    private static final int UI_DUMP_MAX_PER_KEY = 12;
+
+    private static boolean uiDumpWanted() {
+        try {
+            File dir = appCtx.getExternalFilesDir(null);
+            if (dir == null) {
+                dir = appCtx.getFilesDir();
+            }
+            return dir != null && new File(dir, "dump-ui").exists();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static String actNameOf(android.view.View v) {
+        try {
+            android.content.Context c = v.getContext();
+            while (c instanceof android.content.ContextWrapper) {
+                if (c instanceof android.app.Activity) {
+                    return ((android.app.Activity) c).getClass().getName();
+                }
+                c = ((android.content.ContextWrapper) c).getBaseContext();
+            }
+        } catch (Throwable t) {
+        }
+        return "?";
+    }
+
+    private static void dumpUiTree(android.view.View v, int depth, StringBuilder sb) {
+        if (v == null || depth > 40) {
+            return;
+        }
+        try {
+            for (int i = 0; i < depth; i++) {
+                sb.append("  ");
+            }
+            sb.append(v.getClass().getName());
+            String idn = bgResName(v);
+            sb.append(" id=").append(idn == null ? "?" : idn);
+            sb.append(' ').append(v.getWidth()).append('x').append(v.getHeight());
+            int[] loc = new int[2];
+            v.getLocationOnScreen(loc);
+            sb.append(" @").append(loc[0]).append(',').append(loc[1]);
+            android.graphics.drawable.Drawable d = v.getBackground();
+            if (d != null) {
+                sb.append(" bg=").append(d.getClass().getSimpleName());
+            }
+            if (v.getVisibility() != android.view.View.VISIBLE) {
+                sb.append(" vis=").append(v.getVisibility());
+            }
+            if (v instanceof android.widget.TextView) {
+                CharSequence tx = ((android.widget.TextView) v).getText();
+                if (tx != null && tx.length() > 0) {
+                    sb.append(" txt=").append(tx.length() > 14 ? tx.subSequence(0, 14) : tx);
+                }
+            }
+            sb.append('\n');
+            if (v instanceof android.view.ViewGroup) {
+                android.view.ViewGroup g = (android.view.ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    dumpUiTree(g.getChildAt(i), depth + 1, sb);
+                }
+            }
+        } catch (Throwable t) {
+        }
+    }
+
+    private static void dumpUiOnce(android.view.View root) {
+        String act = actNameOf(root);
+        String cn = root.getClass().getSimpleName();
+        String key = act + "#" + cn;
+        synchronized (uiDumped) {
+            Integer n0 = uiDumped.get(key);
+            int n1 = n0 == null ? 0 : n0.intValue();
+            if (n1 >= UI_DUMP_MAX_PER_KEY) {
+                return;
+            }
+            uiDumped.put(key, Integer.valueOf(n1 + 1));
+        }
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append("=== act=").append(act).append(" root=").append(root.getClass().getName()).append('\n');
+            dumpUiTree(root, 0, sb);
+            File dir = appCtx.getExternalFilesDir(null);
+            if (dir == null) {
+                dir = appCtx.getFilesDir();
+            }
+            File f = new File(dir, "dump-ui.txt");
+            java.io.FileOutputStream fo = new java.io.FileOutputStream(f, true);
+            fo.write(sb.toString().getBytes("UTF-8"));
+            fo.close();
+            log("UI dump 已追加 " + f.getAbsolutePath() + " act=" + act + " 字符=" + sb.length());
+        } catch (Throwable t) {
+            log("UI dump 失败 " + t);
+        }
+    }
 
     private static void walkBg(android.view.View root) {
         try {
+            if (uiDumpWanted()) {
+                dumpUiOnce(root);
+            }
             if (!bgImgEnabled()) {
-                log("\u80cc\u666f\u56fe\uff1awalk \u8df3\u8fc7\uff08\u5f00\u5173\u672a\u5f00\uff09");
                 return;
             }
-            bgHits = 0;
-            int seen = walkBg1(root, 0);
-            if (bgHits > 0 || apiProbeOn()) {
-                log("\u80cc\u666f\u56fe\uff1awalk \u5b8c\u6210 \u8282\u70b9=" + seen + " \u66ff\u6362=" + bgHits);
-            }
+            walkBgFixed(root);
         } catch (Throwable t) {
         }
     }
@@ -1612,49 +1832,6 @@ public class SignHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static int walkBg1(android.view.View v, int depth) {
-        int n = 1;
-        try {
-            applyBgView(v);
-            if (depth < 30 && v instanceof android.view.ViewGroup) {
-                android.view.ViewGroup g = (android.view.ViewGroup) v;
-                for (int i = 0; i < g.getChildCount(); i++) {
-                    n += walkBg1(g.getChildAt(i), depth + 1);
-                }
-            }
-        } catch (Throwable t) {
-        }
-        return n;
-    }
-
-    private static void applyBg(android.widget.ImageView iv) {
-        try {
-            if ("bgCustom".equals(iv.getTag())) {
-                return;
-            }
-            if (!bgImgEnabled()) {
-                return;
-            }
-            int w = iv.getWidth();
-            int h = iv.getHeight();
-            if (w <= 0 || h <= 0) {
-                return;
-            }
-            int sw = iv.getResources().getDisplayMetrics().widthPixels;
-            if (w < sw * 0.9f || h < w * 0.5f) {
-                return;
-            }
-            android.graphics.Bitmap b = bgBitmap();
-            if (b == null) {
-                return;
-            }
-            iv.setTag("bgCustom");
-            iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
-            iv.setImageDrawable(new android.graphics.drawable.BitmapDrawable(iv.getResources(), b));
-            log("背景图：已替换 view=" + w + "x" + h);
-        } catch (Throwable t) {
-        }
-    }
 
     static boolean isVehicleImage(String s) {
         if (s == null || s.indexOf(VEH_IMG_KEY) < 0) {
@@ -2998,7 +3175,7 @@ public class SignHook implements IXposedHookLoadPackage {
                             if (!cmdNames.add(name) || cmdNames.size() > 200) {
                                 return;
                             }
-                            log("车控：命令表 name=" + name
+                            vlog("车控：命令表 name=" + name
                                     + " s_cmd=" + fieldInt(cfg, "s_cmd")
                                     + " s_index=" + fieldInt(cfg, "s_index")
                                     + " s_data=" + fieldStr(cfg, "s_data")
@@ -3075,7 +3252,7 @@ public class SignHook implements IXposedHookLoadPackage {
                         try {
                             if (p.getResult() != null && !protoLogged) {
                                 protoLogged = true;
-                                log("车控：本次握手处理器=" + p.getResult().getClass().getName());
+                                vlog("车控：本次握手处理器=" + p.getResult().getClass().getName());
                             }
                         } catch (Throwable t) {
                         }
@@ -3135,19 +3312,19 @@ static boolean protoLogged = false;
         try {
             Object map = XposedHelpers.getObjectField(factory, "commandConfigMap");
             if (!(map instanceof java.util.Map)) {
-                log("车控：整表 dump 失败，字段=" + (map == null ? "null" : map.getClass().getName()));
+                vlog("车控：整表 dump 失败，字段=" + (map == null ? "null" : map.getClass().getName()));
                 return;
             }
             java.util.Map<?, ?> m = (java.util.Map<?, ?>) map;
-            log("车控：整表 dump 开始 条目=" + m.size());
+            vlog("车控：整表 dump 开始 条目=" + m.size());
             int n = 0;
             for (java.util.Map.Entry<?, ?> e : m.entrySet()) {
                 if (n++ > 700) {
-                    log("车控：整表 dump 截断到 700 条");
+                    vlog("车控：整表 dump 截断到 700 条");
                     break;
                 }
                 Object cfg = e.getValue();
-                log("车控：整表 name=" + e.getKey()
+                vlog("车控：整表 name=" + e.getKey()
                         + " s_cmd=" + fieldInt(cfg, "s_cmd")
                         + " s_index=" + fieldInt(cfg, "s_index")
                         + " s_data=" + fieldStr(cfg, "s_data")
@@ -3156,9 +3333,9 @@ static boolean protoLogged = false;
                         + " key=" + fieldStr(cfg, "dataValueKey")
                         + " module=" + fieldStr(cfg, "module"));
             }
-            log("车控：整表 dump 结束");
+            vlog("车控：整表 dump 结束");
         } catch (Throwable t) {
-            log("车控：整表 dump 异常 " + t);
+            vlog("车控：整表 dump 异常 " + t);
         }
     }
 
@@ -3184,7 +3361,7 @@ static boolean protoLogged = false;
             if (cmdLogCount++ > CMD_LOG_MAX) {
                 return;
             }
-            log("车控：" + tag + " name=" + name + " val=" + val);
+            vlog("车控：" + tag + " name=" + name + " val=" + val);
         } catch (Throwable t) {
         }
     }
@@ -3232,13 +3409,13 @@ static boolean protoLogged = false;
             if (cmdLogCount++ > CMD_LOG_MAX) {
                 return;
             }
-            log("车控：" + tag + " cmd=0x" + Integer.toHexString(c)
+            vlog("车控：" + tag + " cmd=0x" + Integer.toHexString(c)
                     + " index=" + idx
                     + " target=" + tgt
                     + " len=" + (data == null ? 0 : data.length)
                     + " data=" + hex(data));
         } catch (Throwable t) {
-            log("车控：解析 Command 失败 " + t);
+            vlog("车控：解析 Command 失败 " + t);
         }
     }
 
@@ -3252,7 +3429,7 @@ static boolean protoLogged = false;
         if (cmdLogCount++ > CMD_LOG_MAX) {
             return;
         }
-        log("车控：" + tag + " " + v.length + "B " + hex(v));
+        vlog("车控：" + tag + " " + v.length + "B " + hex(v));
     }
 
     static String hex(byte[] b) {
@@ -3362,7 +3539,7 @@ static boolean protoLogged = false;
                 }
             }
         } catch (Throwable t) {
-            log("车控：取已连接设备失败 " + t);
+            vlog("车控：取已连接设备失败 " + t);
         }
         return null;
     }
@@ -3384,14 +3561,14 @@ static boolean protoLogged = false;
                                         s += (i == 0 ? "" : ", ") + describe(a[i]);
                                     }
                                 }
-                                log("车控回调 " + tag + " → " + m.getName() + "(" + s + ")");
+                                vlog("车控回调 " + tag + " → " + m.getName() + "(" + s + ")");
                             } catch (Throwable t) {
                             }
                             return null;
                         }
                     });
         } catch (Throwable t) {
-            log("车控：建回调失败 " + t);
+            vlog("车控：建回调失败 " + t);
             return null;
         }
     }
@@ -3412,7 +3589,7 @@ static boolean protoLogged = false;
     static boolean sendVehicleCmd(String name, byte[] data) {
         Object dev = connectedVehicle();
         if (dev == null) {
-            log("车控：没有已连接的车，发不了 " + name);
+            vlog("车控：没有已连接的车，发不了 " + name);
             return false;
         }
         try {
@@ -3422,10 +3599,10 @@ static boolean protoLogged = false;
             }
             String tag = name + (data == null ? "(读)" : " " + hex(data));
             mDevSendBytes.invoke(dev, name, data, Boolean.FALSE, vehicleCallback(tag));
-            log("车控：已交给发送链路 " + tag);
+            vlog("车控：已交给发送链路 " + tag);
             return true;
         } catch (Throwable t) {
-            log("车控：发送失败 " + name + " " + t);
+            vlog("车控：发送失败 " + name + " " + t);
             return false;
         }
     }
@@ -3485,13 +3662,13 @@ static boolean protoLogged = false;
 
     static boolean setNitroSpeed(final int on) {
         if (connectedVehicle() == null) {
-            log("车控：没有已连接的车，改不了氮气加速");
+            vlog("车控：没有已连接的车，改不了氮气加速");
             return false;
         }
         byte[] v = new byte[] { (byte) (on & 0xFF), (byte) ((on >> 8) & 0xFF) };
         boolean a = sendVehicleCmd("setGearNitroSpeed", v);
         boolean b = sendVehicleCmd("setGearNitroSpeed2", v);
-        log("车控：氮气加速=" + on + "（S档 " + a + " / 二档 " + b + "）");
+        vlog("车控：氮气加速=" + on + "（S档 " + a + " / 二档 " + b + "）");
         readGearData();
         return a || b;
     }
@@ -4595,7 +4772,7 @@ static boolean protoLogged = false;
                                 String u = o == null ? "" : String.valueOf(o);
                                 if (u.startsWith("http")) {
                                     budget[0]--;
-                                    log("H5侦察(loadUrl)：" + (u.length() > 260 ? u.substring(0, 260) : u));
+                                    vlog("H5侦察(loadUrl)：" + (u.length() > 260 ? u.substring(0, 260) : u));
                                     if (u.indexOf("taskCenter") >= 0) {
                                         injectTaskH5(p.thisObject);
                                     }
@@ -4615,7 +4792,7 @@ static boolean protoLogged = false;
                         protected void beforeHookedMethod(MethodHookParam p) {
                             try {
                                 Object obj = p.args[0];
-                                log("H5侦察(JSBridge)：name=" + p.args[1] + " class="
+                                vlog("H5侦察(JSBridge)：name=" + p.args[1] + " class="
                                         + (obj == null ? "null" : obj.getClass().getName()));
                             } catch (Throwable ignored) {
                             }
@@ -4983,7 +5160,7 @@ private static void findDb(java.io.File dir, java.util.List<java.io.File> out, i
                         if (s.indexOf("password") < 0 && s.indexOf("user/login") < 0) {
                             return;
                         }
-                        log("DIGEST.in(" + s.length() + ") " + s);
+                        vlog("DIGEST.in(" + s.length() + ") " + s);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -4997,7 +5174,7 @@ private static void findDb(java.io.File dir, java.util.List<java.io.File> out, i
                             for (byte b : (byte[]) r) {
                                 sb.append(String.format("%02x", b));
                             }
-                            log("DIGEST.out " + sb);
+                            vlog("DIGEST.out " + sb);
                         }
                     } catch (Throwable ignored) {
                     }
@@ -5057,7 +5234,7 @@ private static void findDb(java.io.File dir, java.util.List<java.io.File> out, i
                         log("PASSPORT 登录：没有实例");
                         return;
                     }
-                    log("PASSPORT 登录：开始 login(" + acc + ")");
+                    log("PASSPORT 登录：开始 login(" + maskTail(acc) + ")");
                     Object r = XposedHelpers.callMethod(inst, "login", acc, pwd);
                     log("PASSPORT 登录：返回 " + clip(String.valueOf(r), 300));
                     try {
@@ -5073,8 +5250,8 @@ private static void findDb(java.io.File dir, java.util.List<java.io.File> out, i
                         String at = String.valueOf(XposedHelpers.callMethod(inst, "getAccessToken"));
                         String rt = String.valueOf(XposedHelpers.callMethod(inst, "getRefreshToken"));
                         log("PASSPORT 登录后 accessToken len=" + at.length() + " refresh len=" + rt.length());
-                        log("PASSPORT accessToken=" + at);
-                        log("PASSPORT refreshToken=" + rt);
+                        vlog("PASSPORT accessToken=" + at);
+                        vlog("PASSPORT refreshToken=" + rt);
                     } catch (Throwable t) {
                         log("PASSPORT 登录后取 token 失败 " + t);
                     }
@@ -5120,6 +5297,7 @@ private static void findDb(java.io.File dir, java.util.List<java.io.File> out, i
 
     static volatile boolean claimStarted = false;
     static volatile boolean h5FallbackTried;
+    static volatile long lastClaimAtMs;
     static void openTaskCenter() {
         Class<?> webCls = tryLoad("cn.ninebot.support.web.WebActivity");
         if (webCls == null) {
@@ -5201,64 +5379,91 @@ private static void findDb(java.io.File dir, java.util.List<java.io.File> out, i
 
     static void claimShareTaskBody() {
         try {
+            long nowMs = System.currentTimeMillis();
+            if (nowMs - lastClaimAtMs < 15000L) {
+                vlog("自动领取：刚查过任务（15 秒内），这次跳过");
+                return;
+            }
+            lastClaimAtMs = nowMs;
             String auth = firstNonNull(firstNonNull(firstNonNull(token, gwAuthHeader), authHeader), passportToken);
             if (auth == null || auth.length() < 8) {
                 log("自动领取：没有可用凭据，跳过");
                 return;
             }
-            String listUrl = URL_TASK_LIST + "?typeCode=2&appVersion=" + appVersionCode() + "&platformType=Android";
             h5Cookie = cookieFor("https://cn-cbu-gateway.ninebot.com");
-            log("自动领取：Cookie " + (h5Cookie == null || h5Cookie.length() == 0 ? "空" : "有(len=" + h5Cookie.length() + ")"));
-            Resp r = httpH5("GET", listUrl, null, auth);
-            String body = r.body == null ? "" : r.body;
-            log("任务列表 GET(H5头) HTTP " + r.httpCode + " | " + clip(body, 1200));
-            if (respCode(body) != 0 || body.indexOf("taskId") < 0) {
-                Resp r0 = http("GET", listUrl, null, auth);
-                body = r0.body == null ? "" : r0.body;
-                log("任务列表 GET(全头) HTTP " + r0.httpCode + " | " + clip(body, 1200));
-            }
-            java.util.List<String> ids = new java.util.ArrayList<String>();
-            try {
-                JSONObject o = new JSONObject(body);
-                JSONArray arr = o.optJSONArray("data");
-                if (arr == null && o.optJSONObject("data") != null) {
-                    arr = o.optJSONObject("data").optJSONArray("list");
-                }
-                if (arr != null) {
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject it = arr.optJSONObject(i);
-                        if (it == null) {
-                            continue;
-                        }
-                        String id = it.optString("taskId", it.optString("id", ""));
-                        String title = it.optString("title", it.optString("taskName", ""));
-                        String st = it.optString("rewardStatus", it.optString("status", it.optString("completeStatus", "")));
-                        log("  任务[" + i + "] id=" + id + " rewardStatus=" + st + " title=" + title);
-                        if (title.indexOf("分享") >= 0 && id.length() > 0) {
-                            log("  分享任务原文 " + clip(it.toString(), 500));
-                            ids.add(id);
-                        }
+            vlog("自动领取：Cookie " + (h5Cookie == null || h5Cookie.length() == 0
+                    ? "空（H5 接口靠 Authorization，本来就不需要 Cookie）"
+                    : "有(len=" + h5Cookie.length() + ")"));
+            String listUrl = URL_TASK_LIST + "?typeCode=2&appVersion=" + appVersionCode() + "&platformType=Android";
+            for (int round = 0; round < 3; round++) {
+                if (round > 0) {
+                    try {
+                        Thread.sleep(6000L);
+                    } catch (InterruptedException ignore) {
                     }
                 }
-            } catch (Throwable t) {
-                log("任务列表解析失败 " + t);
-            }
-            if (ids.isEmpty()) {
-                log("自动领取：原生列表没拿到任务，改用 H5 领取");
-                if (!h5FallbackTried) {
-                    h5FallbackTried = true;
-                    new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
-                        public void run() {
-                            openTaskCenter();
-                        }
-                    });
+                Resp r = httpH5("GET", listUrl, null, auth);
+                String body = r.body == null ? "" : r.body;
+                vlog("任务列表 GET(第" + (round + 1) + "轮) HTTP " + r.httpCode + " | " + clip(body, 1200));
+                if (respCode(body) != 0 || body.indexOf("taskId") < 0) {
+                    Resp r0 = http("GET", listUrl, null, auth);
+                    body = r0.body == null ? "" : r0.body;
+                    vlog("任务列表 GET(全头) HTTP " + r0.httpCode + " | " + clip(body, 1200));
+                    if (respCode(body) != 0) {
+                        continue;
+                    }
                 }
-                return;
-            }
-            for (int i = 0; i < ids.size() && i < 5; i++) {
-                Resp c = httpH5("POST", URL_TASK_REWARD, "{\"taskId\":\"" + ids.get(i) + "\"}", auth);
-                log("领奖 taskId=" + ids.get(i) + " HTTP " + c.httpCode + " | "
-                        + explain(c.body) + " | " + clip(c.body, 400));
+                java.util.List<String> ids = new java.util.ArrayList<String>();
+                try {
+                    JSONObject o = new JSONObject(body);
+                    JSONArray arr = o.optJSONArray("data");
+                    if (arr == null && o.optJSONObject("data") != null) {
+                        arr = o.optJSONObject("data").optJSONArray("list");
+                    }
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject it = arr.optJSONObject(i);
+                            if (it == null) {
+                                continue;
+                            }
+                            String id = it.optString("taskId", it.optString("id", ""));
+                            String title = it.optString("title", it.optString("taskName", ""));
+                            String st = it.optString("rewardStatus", it.optString("status", it.optString("completeStatus", "")));
+                            vlog("  任务[" + i + "] id=" + id + " rewardStatus=" + st + " title=" + title);
+                            if (title.indexOf("分享") >= 0 && id.length() > 0) {
+                                vlog("  分享任务原文 " + clip(it.toString(), 500));
+                                ids.add(id);
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    log("任务列表解析失败 " + t);
+                }
+                if (ids.isEmpty()) {
+                    log("自动领取：列表里没有分享任务，改用任务中心 H5");
+                    if (!h5FallbackTried) {
+                        h5FallbackTried = true;
+                        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+                            public void run() {
+                                openTaskCenter();
+                            }
+                        });
+                    }
+                    return;
+                }
+                for (int i = 0; i < ids.size() && i < 5; i++) {
+                    Resp c = httpH5("POST", URL_TASK_REWARD, "{\"taskId\":\"" + ids.get(i) + "\"}", auth);
+                    int rc = respCode(c.body);
+                    if (rc == 0) {
+                        log("自动领取：领奖成功 taskId=" + ids.get(i) + " ｜ " + clip(c.body, 200));
+                        return;
+                    }
+                    if (rc == 43003) {
+                        log("自动领取：分享任务已完成（N币 自动发放/今天已领过，43003 属正常）");
+                        return;
+                    }
+                    log("领奖 taskId=" + ids.get(i) + " HTTP " + c.httpCode + " | " + explain(c.body) + " | " + clip(c.body, 400));
+                }
             }
         } catch (Throwable t) {
             log("自动领取异常 " + t);
@@ -5307,6 +5512,7 @@ private static void findDb(java.io.File dir, java.util.List<java.io.File> out, i
         }
     }
 static volatile boolean flowStarted;
+    static volatile boolean shareDoneFlag;
     static volatile boolean ultraArmed;
 
 
@@ -5386,17 +5592,28 @@ static volatile boolean flowStarted;
                     if ("1".equals(conf().get("autoShare")) && !flowStarted
                             && !autoShareTodayDone() && sTopAct != null) {
                         flowStarted = true;
+                        shareDoneFlag = false;
                         log("自动分享：新流程启动（等 " + n[0] + " 秒）");
                         openPostDirect(sTopAct);
                         h.postDelayed(new Runnable() {
+                            final int[] w = {0};
+
                             public void run() {
                                 try {
-                                    returnHome();
+                                    w[0]++;
+                                    if (shareDoneFlag || w[0] >= 45) {
+                                        if (!shareDoneFlag) {
+                                            log("自动分享：等分享完成超时，先回主页");
+                                        }
+                                        returnHome();
+                                        return;
+                                    }
                                 } catch (Throwable t) {
                                     log("自动分享：回主页失败 " + t);
                                 }
+                                h.postDelayed(this, 1000);
                             }
-                        }, 14000);
+                        }, 2000);
                         return;
                     }
                 } catch (Throwable ignored) {
@@ -5700,6 +5917,124 @@ private static volatile android.app.Activity sTopAct;
         tapStep((int) (w * 0.4618f), (int) (h * 0.9590f), "分享");
     }
 
+    private void hookShareIntent() {
+        try {
+            XposedBridge.hookAllMethods(android.app.Instrumentation.class, "execStartActivity", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        if (!flowStarted || shareDoneFlag) {
+                            return;
+                        }
+                        if (!"1".equals(conf().get("autoShare"))) {
+                            return;
+                        }
+                        android.content.Intent it = null;
+                        Object[] as = p.args;
+                        for (int i = 0; as != null && i < as.length && i < 5; i++) {
+                            if (as[i] instanceof android.content.Intent) {
+                                it = (android.content.Intent) as[i];
+                                break;
+                            }
+                        }
+                        if (it == null) {
+                            return;
+                        }
+                        String act = it.getAction();
+                        vlog("自动分享：启动 Intent act=" + act + " comp=" + it.getComponent());
+                        if (!android.content.Intent.ACTION_SEND.equals(act)
+                                && !android.content.Intent.ACTION_CHOOSER.equals(act)) {
+                            return;
+                        }
+                        // 点「更多」这一步就够算分享了：拦下系统选择器，不真的把内容发出去
+                        p.setResult(new android.app.Instrumentation.ActivityResult(
+                                android.app.Activity.RESULT_CANCELED, null));
+                        log("自动分享：分享动作已触发（点开即算分享，拦下系统选择器，不真的发出去）");
+                        finishShare(new android.os.Handler(android.os.Looper.getMainLooper()));
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            XposedBridge.hookAllMethods(android.content.ContextWrapper.class, "startActivity", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        if (!flowStarted || shareDoneFlag) {
+                            return;
+                        }
+                        if (!"1".equals(conf().get("autoShare"))) {
+                            return;
+                        }
+                        android.content.Intent it = null;
+                        Object[] as = p.args;
+                        for (int i = 0; as != null && i < as.length && i < 3; i++) {
+                            if (as[i] instanceof android.content.Intent) {
+                                it = (android.content.Intent) as[i];
+                                break;
+                            }
+                        }
+                        if (it == null) {
+                            return;
+                        }
+                        String act = it.getAction();
+                        if (!android.content.Intent.ACTION_SEND.equals(act)
+                                && !android.content.Intent.ACTION_CHOOSER.equals(act)) {
+                            return;
+                        }
+                        p.setResult(null);
+                        log("自动分享：拦下系统分享选择器（点开也算分享，直接算完成）");
+                        finishShare(new android.os.Handler(android.os.Looper.getMainLooper()));
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+            note("OK   ContextWrapper#startActivity（分享选择器拦截）");
+            try {
+                Class<?> ci = XposedHelpers.findClass("android.app.ContextImpl", null);
+                XposedBridge.hookAllMethods(ci, "startActivity", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        try {
+                            if (!flowStarted || shareDoneFlag) {
+                                return;
+                            }
+                            if (!"1".equals(conf().get("autoShare"))) {
+                                return;
+                            }
+                            android.content.Intent it = null;
+                            Object[] as = p.args;
+                            for (int i = 0; as != null && i < as.length && i < 3; i++) {
+                                if (as[i] instanceof android.content.Intent) {
+                                    it = (android.content.Intent) as[i];
+                                    break;
+                                }
+                            }
+                            if (it == null) {
+                                return;
+                            }
+                            String act = it.getAction();
+                            vlog("自动分享：ContextImpl Intent act=" + act + " comp=" + it.getComponent());
+                            if (!android.content.Intent.ACTION_SEND.equals(act)
+                                    && !android.content.Intent.ACTION_CHOOSER.equals(act)) {
+                                return;
+                            }
+                            p.setResult(null);
+                            log("自动分享：拦下系统分享选择器（ContextImpl 路径，点开也算分享）");
+                            finishShare(new android.os.Handler(android.os.Looper.getMainLooper()));
+                        } catch (Throwable t) {
+                        }
+                    }
+                });
+                note("OK   ContextImpl#startActivity（分享选择器拦截）");
+            } catch (Throwable t) {
+                log("分享 ContextImpl 钩子失败 " + t);
+            }
+            note("OK   Instrumentation#execStartActivity（分享落地识别）");
+        } catch (Throwable t) {
+            log("分享 Intent 钩子失败 " + t);
+        }
+    }
+
     static final java.util.List<android.view.View> dialogRoots =
             java.util.Collections.synchronizedList(new java.util.ArrayList<android.view.View>());
     static final java.util.List<android.app.Dialog> dialogObjs =
@@ -5843,8 +6178,47 @@ private static volatile android.app.Activity sTopAct;
                 }
             }
         }
-        return false;
+        android.app.Activity a = sTopAct;
+        android.view.View actRoot = (a == null || a.getWindow() == null) ? null : a.getWindow().getDecorView();
+        return actRoot != null && findTextIn(actRoot, text) != null;
     }
+
+    static void collectTexts(android.view.View v, StringBuilder sb, int depth) {
+        if (v == null || depth > 14 || sb.length() > 400) {
+            return;
+        }
+        if (v instanceof android.widget.TextView) {
+            CharSequence cs = ((android.widget.TextView) v).getText();
+            if (cs != null) {
+                String s = cs.toString().trim();
+                if (s.length() > 0) {
+                    sb.append(s).append('|');
+                }
+            }
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                collectTexts(g.getChildAt(i), sb, depth + 1);
+            }
+        }
+    }
+
+    static String panelTexts() {
+        StringBuilder sb = new StringBuilder();
+        synchronized (dialogRoots) {
+            for (int i = 0; i < dialogRoots.size(); i++) {
+                collectTexts(dialogRoots.get(i), sb, 0);
+            }
+        }
+        android.app.Activity a = sTopAct;
+        android.view.View actRoot = (a == null || a.getWindow() == null) ? null : a.getWindow().getDecorView();
+        if (actRoot != null) {
+            collectTexts(actRoot, sb, 0);
+        }
+        return sb.length() == 0 ? "(kong)" : sb.toString();
+    }
+
 
     static boolean tapText(String want) {
         java.util.List<android.view.View> roots = new java.util.ArrayList<android.view.View>();
@@ -5879,6 +6253,38 @@ private static volatile android.app.Activity sTopAct;
 
     static volatile boolean taskCenterOpened;
 
+    static void pressBackKey() {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    android.app.Instrumentation ins = new android.app.Instrumentation();
+                    ins.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                    log("自动分享：按了一下返回键（收起系统分享选择器）");
+                } catch (Throwable t) {
+                    vlog("自动分享：返回键不可用（" + t + "）");
+                }
+            }
+        }).start();
+    }
+
+    static void finishShare(final android.os.Handler h) {
+        shareDoneFlag = true;
+        autoShareMarkToday();
+        h.postDelayed(new Runnable() {
+            public void run() {
+                dismissSharePanel();
+                pressBackKey();
+                h.postDelayed(new Runnable() {
+                    public void run() {
+                        log("自动领取：分享完成，走原生接口领奖");
+                        lastClaimAtMs = 0L;
+                        claimShareTask();
+                    }
+                }, 700);
+            }
+        }, 1800);
+    }
+
     static void sharePollStart() {
         final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
         final int[] n = {0};
@@ -5889,33 +6295,40 @@ private static volatile android.app.Activity sTopAct;
                     if (!"1".equals(conf().get("autoShare"))) {
                         return;
                     }
-                    if (panelShown("微信")) {
-                        log("自动分享：分享面板已出现");
-                        boolean hit = tapText("微信");
+                    if (panelShown("稍后再说")) {
+                        if (tapText("稍后再说")) {
+                            log("自动分享：先关掉「更换手机」提示，免得挡住分享按钮");
+                            h.postDelayed(this, 800);
+                            return;
+                        }
+                    }
+                    if (panelShown("更多") || panelShown("微信") || panelShown("朋友圈")) {
+                        log("自动分享：分享面板已出现（点开即算分享，不用真的发出去）");
+                        boolean hit = tapText("更多");
+                        if (!hit && panelShown("微信")) {
+                            hit = tapText("微信");
+                        }
                         if (!hit) {
-                            log("自动分享：面板里没点到微信，再试一次");
+                            log("自动分享：面板里没点到目标，再试一次");
                             h.postDelayed(this, 1200);
                             return;
                         }
-                        autoShareMarkToday();
-                        h.postDelayed(new Runnable() {
-                            public void run() {
-                                dismissSharePanel();
-                                h.postDelayed(new Runnable() {
-                                    public void run() {
-                                        log("自动领取：分享完成，走原生接口领奖");
-                                        claimShareTask();
-                                    }
-                                }, 700);
-                            }
-                        }, 1800);
+                        finishShare(h);
                         return;
                     }
-                    if (n[0] >= 30) {
+                    if (panelShown("分享文本") || panelShown("复制链接")) {
+                        log("自动分享：系统分享面板已打开（点开即算分享，不用真的发出去）");
+                        finishShare(h);
+                        return;
+                    }
+                    if (n[0] == 6 || n[0] == 20 || n[0] == 40) {
+                        log("自动分享：还没看到分享面板，界面文字=" + clip(panelTexts(), 160));
+                    }
+                    if (n[0] >= 60) {
                         log("自动分享：等分享面板超时，放弃本次");
                         return;
                     }
-                    if (n[0] % 8 == 0 && taps[0] < 3) {
+                    if (n[0] % 8 == 0 && taps[0] < 2) {
                         taps[0]++;
                         tapShareIcon();
                     }
@@ -5998,6 +6411,14 @@ static String diagPost(String url, String body, String ctype) {
     static void note(String s) {
         hookLog.add(s);
     }
+    /** 账号只留后 4 位，日志里不出现完整手机号 */
+    static String maskTail(String s) {
+        if (s == null) {
+            return "null";
+        }
+        return s.length() <= 4 ? "***" : "***" + s.substring(s.length() - 4);
+    }
+
     static void log(String msg) {
         String line = TAG + msg;
         try {
@@ -6010,6 +6431,18 @@ static String diagPost(String url, String body, String ctype) {
         } catch (Throwable t) {
         }
         appendFile(msg);
+    }
+
+    /** 排查日志：只有设置里打开「详细日志」才写，免得平时刷屏 ninebot-sign.log */
+    static void vlog(String msg) {
+        try {
+            if (!apiProbeOn()) {
+                return;
+            }
+        } catch (Throwable t) {
+            return;
+        }
+        log(msg);
     }
 
     static void appendFile(String msg) {
@@ -6038,9 +6471,40 @@ static String diagPost(String url, String body, String ctype) {
         }
     }
 
-    static final String MOD_VER = "3.1beta";
+    static final String MOD_PKG = "com.ninebotsign.lsp";
+    static final String MOD_VER = "3.2";
+
+    /** 模块自己 apk 的 versionName：跟 AndroidManifest 同步，省得改了版本号又忘了改这里 */
+    static String modVer() {
+        try {
+            Context c = appCtx;
+            if (c != null) {
+                String v = c.getPackageManager().getPackageInfo(MOD_PKG, 0).versionName;
+                if (v != null && v.length() > 0) {
+                    return v;
+                }
+            }
+        } catch (Throwable t) {
+        }
+        return MOD_VER;
+    }
+
+    static void autoCheckLater(final long delayMs) {
+        try {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                public void run() {
+                    autoCheckNewVersion();
+                }
+            }, delayMs);
+        } catch (Throwable t) {
+        }
+    }
 
     static void autoCheckNewVersion() {
+        if (!isMainProcess || modCheckDone) {
+            return;
+        }
+        modCheckDone = true;
         try {
             if (!ConfText.on(conf().get("autoCheck"))) {
                 return;
@@ -6059,6 +6523,7 @@ static String diagPost(String url, String body, String ctype) {
                     c.setRequestProperty("User-Agent", "ninebot-sign-lsp");
                     int code = c.getResponseCode();
                     if (code != 200) {
+                        log("自动更新检测失败：HTTP " + code);
                         c.disconnect();
                         return;
                     }
@@ -6084,11 +6549,12 @@ static String diagPost(String url, String body, String ctype) {
                     if (tag == null) {
                         return;
                     }
-                    if (verNewer(tag, MOD_VER)) {
-                        log("自动更新检测：发现新版本 " + tag + "（当前 " + MOD_VER + "）");
+                    String mv = modVer();
+                    if (verNewer(tag, mv)) {
+                        log("自动更新检测：发现新版本 " + tag + "（当前 " + mv + "）");
                         toast("九号模块有新版本 " + tag + "，去 GitHub 下载");
                     } else {
-                        log("自动更新检测：已是最新（" + MOD_VER + "）");
+                        log("自动更新检测：已是最新（" + mv + "）");
                     }
                 } catch (Throwable t) {
                     log("自动更新检测失败：" + t);
@@ -6170,7 +6636,7 @@ static String diagPost(String url, String body, String ctype) {
             return "null";
         }
         if (s.length() <= 20) {
-            return "***len=" + s.length();
+            return "*** (len=" + s.length() + ")";
         }
         return s.substring(0, 10) + "…" + s.substring(s.length() - 6) + " (len=" + s.length() + ")";
     }

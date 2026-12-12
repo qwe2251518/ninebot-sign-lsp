@@ -847,6 +847,7 @@ public class SettingsActivity extends Activity {
         m.put("postId", postIdIn != null && postIdIn.getText().toString().trim().length() > 0 ? postIdIn.getText().toString().trim() : "22716571");
         m.put("fakeExpiry", fakeExpiryOn != null && fakeExpiryOn.isChecked() ? "1" : "0");
         m.put("apiLog", apiLogSw != null && apiLogSw.isChecked() ? "1" : "0");
+        m.put("autoCheck", autoCheckOn != null && autoCheckOn.isChecked() ? "1" : "0");
 
         String req = sp().getString("openDash", "");
         if (req != null && req.length() > 0) {
