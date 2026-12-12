@@ -44,10 +44,10 @@ public class SettingsActivity extends Activity {
 
     private static final String NINEBOT_DIR = "/sdcard/Android/data/cn.ninebot.ninebot/files";
 
-    private static final int BG = 0xFFF5F5F7;
+    private static final int BG = 0xFFF7F7F7;
     private static final int CARD = 0xFFFFFFFF;
-    private static final int TEXT = 0xFF191919;
-    private static final int SUB = 0xFF8C8C8C;
+    private static final int TEXT = 0xFF000000;
+    private static final int SUB = 0xFF666666;
     private static final int ACCENT = 0xFF3482FF;
     private static final int DIVIDER = 0xFFEDEDED;
     private static final int FIELD_BG = 0xFFF2F3F5;
@@ -90,6 +90,7 @@ public class SettingsActivity extends Activity {
     private LinearLayout tabLook;
     private LinearLayout tabLab;
     private LinearLayout tabAbout;
+    private final LinearLayout[] navItems = new LinearLayout[4];
     private final Glyph[] navGlyphs = new Glyph[4];
     private final TextView[] navLabels = new TextView[4];
     private int curTab = -1;
@@ -149,15 +150,15 @@ public class SettingsActivity extends Activity {
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(round(CARD, 18));
+        c.setBackground(round(CARD, 16));
 
-        c.setPadding(0, 0, 0, dp(10));
+        c.setPadding(0, 0, 0, dp(6));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        p.leftMargin = dp(16);
-        p.rightMargin = dp(16);
-        p.topMargin = dp(8);
-        p.bottomMargin = dp(8);
+        p.leftMargin = dp(12);
+        p.rightMargin = dp(12);
+        p.topMargin = dp(6);
+        p.bottomMargin = dp(6);
         c.setLayoutParams(p);
         return c;
     }
@@ -167,7 +168,7 @@ public class SettingsActivity extends Activity {
         t.setText(s);
         t.setTextSize(13);
         t.setTextColor(SUB);
-        t.setPadding(dp(30), dp(18), dp(30), dp(6));
+        t.setPadding(dp(28), dp(16), dp(28), dp(4));
         return t;
     }
 
@@ -280,22 +281,25 @@ public class SettingsActivity extends Activity {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(16), dp(12), dp(16), dp(12));
-        r.setMinimumHeight(dp(56));
+        r.setPadding(dp(16), dp(14), dp(16), dp(14));
+        r.setMinimumHeight(dp(64));
 
         if (glyph >= 0) {
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(24), dp(24));
-            ip.rightMargin = dp(14);
+            ip.rightMargin = dp(16);
             r.addView(new Glyph(this, glyph), ip);
         }
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        col.addView(label(title, 15, TEXT));
+        TextView tt = label(title, 16, TEXT);
+        tt.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        col.addView(tt);
         if (sub != null && sub.length() > 0) {
-            TextView s = label(sub, 12, SUB);
-            s.setPadding(0, dp(2), 0, 0);
+            TextView s = label(sub, 13, SUB);
+            s.setPadding(0, dp(3), 0, 0);
+            s.setLineSpacing(dp(2), 1f);
             col.addView(s);
         }
         r.addView(col);
@@ -310,7 +314,7 @@ public class SettingsActivity extends Activity {
     }
 
     static final class Glyph extends View {
-        static final int CHECK = 1, IMAGE = 2, INFO = 5, SPARK = 7;
+        static final int CHECK = 1, IMAGE = 2, INFO = 5, SPARK = 7, CHEVRON = 8;
         private final int kind;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -320,8 +324,8 @@ public class SettingsActivity extends Activity {
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeCap(Paint.Cap.ROUND);
             p.setStrokeJoin(Paint.Join.ROUND);
-            p.setStrokeWidth(1.7f * c.getResources().getDisplayMetrics().density);
-            p.setColor(SUB);
+            p.setStrokeWidth(1.9f * c.getResources().getDisplayMetrics().density);
+            p.setColor(TEXT);
         }
 
         void setTint(int c) {
@@ -355,6 +359,12 @@ public class SettingsActivity extends Activity {
                 cv.drawLine(l + 4.2f * u, t + 12 * u, l + 19.8f * u, t + 12 * u, p);
                 cv.drawLine(l + 6.6f * u, t + 6.6f * u, l + 17.4f * u, t + 17.4f * u, p);
                 cv.drawLine(l + 17.4f * u, t + 6.6f * u, l + 6.6f * u, t + 17.4f * u, p);
+            } else if (kind == CHEVRON) {
+                Path path = new Path();
+                path.moveTo(l + 9.5f * u, t + 7.5f * u);
+                path.lineTo(l + 15 * u, t + 12 * u);
+                path.lineTo(l + 9.5f * u, t + 16.5f * u);
+                cv.drawPath(path, p);
             } else {
                 cv.drawCircle(l + 12 * u, t + 12 * u, 8.5f * u, p);
                 cv.drawLine(l + 12 * u, t + 11 * u, l + 12 * u, t + 16.5f * u, p);
@@ -409,6 +419,53 @@ public class SettingsActivity extends Activity {
         return b;
     }
 
+    private LinearLayout arrowRow(int glyph, String title, String sub, final Runnable action) {
+        return arrowRow(glyph, title, sub, TEXT, action);
+    }
+
+    private LinearLayout dangerRow(String title, String sub, final Runnable action) {
+        return arrowRow(-1, title, sub, RED, action);
+    }
+
+    private LinearLayout arrowRow(int glyph, String title, String sub, int titleColor, final Runnable action) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(16), dp(14), dp(16), dp(14));
+        r.setMinimumHeight(dp(56));
+        if (glyph >= 0) {
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(24), dp(24));
+            ip.rightMargin = dp(16);
+            r.addView(new Glyph(this, glyph), ip);
+        }
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView tt = label(title, 16, titleColor);
+        tt.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        col.addView(tt);
+        if (sub != null && sub.length() > 0) {
+            TextView s = label(sub, 13, SUB);
+            s.setPadding(0, dp(3), 0, 0);
+            col.addView(s);
+        }
+        r.addView(col);
+        Glyph chev = new Glyph(this, Glyph.CHEVRON);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(20), dp(20));
+        cp.leftMargin = dp(8);
+        chev.setLayoutParams(cp);
+        chev.setTint(0xFFB3B3B3);
+        r.addView(chev);
+        r.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (action != null) {
+                    action.run();
+                }
+            }
+        });
+        return r;
+    }
+
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BG);
@@ -422,12 +479,11 @@ public class SettingsActivity extends Activity {
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.VERTICAL);
-        head.setPadding(dp(26), dp(2), dp(26), dp(8));
-        TextView title = label("九号自动签到", 27, TEXT);
-        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        head.setPadding(dp(28), dp(8), dp(28), dp(6));
+        TextView title = label("九号自动签到", 30, TEXT);
         head.addView(title);
         TextView sub = label("v" + VER + " · 给九号出行加点自动化", 13, SUB);
-        sub.setPadding(0, dp(6), 0, 0);
+        sub.setPadding(0, dp(4), 0, 0);
         head.addView(sub);
         page.addView(head);
 
@@ -453,18 +509,18 @@ public class SettingsActivity extends Activity {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
         lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        lp.setMargins(dp(18), 0, dp(18), dp(18));
+        lp.setMargins(dp(16), 0, dp(16), dp(16));
         return lp;
     }
 
     private LinearLayout buildNavBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        GradientDrawable g = round(0xFFFFFFFF, 30);
-        g.setStroke(Math.max(1, dp(0.5f)), 0x14000000);
+        bar.setPadding(dp(6), dp(6), dp(6), dp(6));
+        GradientDrawable g = round(0xFFFFFFFF, 32);
         bar.setBackground(g);
         try {
-            bar.setElevation(dp(10));
+            bar.setElevation(dp(6));
         } catch (Throwable t) {
         }
         for (int i = 0; i < TAB_TITLES.length; i++) {
@@ -478,11 +534,12 @@ public class SettingsActivity extends Activity {
             gl.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
             TextView tv = label(TAB_TITLES[i], 11, SUB);
             tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, dp(4), 0, 0);
+            tv.setPadding(0, dp(3), 0, 0);
             item.addView(gl);
             item.addView(tv);
             navGlyphs[i] = gl;
             navLabels[i] = tv;
+            navItems[i] = item;
             final int idx = i;
             item.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -507,12 +564,13 @@ public class SettingsActivity extends Activity {
         for (int k = 0; k < navLabels.length; k++) {
             boolean on = k == i;
             if (navGlyphs[k] != null) {
-                navGlyphs[k].setTint(on ? ACCENT : SUB);
+                navGlyphs[k].setTint(on ? ACCENT : TEXT);
+            }
+            if (navItems[k] != null) {
+                navItems[k].setBackground(on ? round(0xFFE1E1E1, 26) : null);
             }
             if (navLabels[k] != null) {
-                navLabels[k].setTextColor(on ? ACCENT : SUB);
-                navLabels[k].setTypeface(on ? android.graphics.Typeface.DEFAULT_BOLD
-                        : android.graphics.Typeface.DEFAULT);
+                navLabels[k].setTextColor(on ? ACCENT : TEXT);
             }
         }
         if (uiScroll != null) {
@@ -584,7 +642,6 @@ public class SettingsActivity extends Activity {
         sc.addView(row(Glyph.INFO, "后台静默分享（不占屏）",
                 "复用上一次真实分享抓到的请求体，后台直接发给服务器；不打开帖子页、不弹出分享面板。", rbShareBg));
 
-        sc.addView(divider());
         postIdIn = field("自定义帖子 ID（默认 22716571）");
         postIdIn.setInputType(InputType.TYPE_CLASS_NUMBER);
         postIdIn.setOnFocusChangeListener(new View.OnFocusChangeListener() {
@@ -612,18 +669,12 @@ public class SettingsActivity extends Activity {
             }
         });
         c.addView(row(Glyph.IMAGE, "替换电动车图片", "只改设备页那张车图，其他页面不动。", vehOn));
-        TextView pick = mkButton("从相册选择车图", TINT, ACCENT, true);
-        pick.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
+        c.addView(arrowRow(Glyph.IMAGE, "从相册选择车图", null, new Runnable() {
+            public void run() {
                 pickImage();
             }
-        });
-        LinearLayout.LayoutParams pp = (LinearLayout.LayoutParams) pick.getLayoutParams();
-        pp.topMargin = dp(6);
-        pp.bottomMargin = dp(10);
-        c.addView(pick);
+        }));
 
-        c.addView(divider());
         bgOn = mkSwitch();
         boolean bgv = false;
         try {
@@ -642,22 +693,16 @@ public class SettingsActivity extends Activity {
             }
         });
         c.addView(row(Glyph.IMAGE, "替换主页背景图", "固定的一整层，只铺设备页；需要 root 才能把图推到九号目录。", bgOn));
-        TextView bgPick = mkButton("从相册选择背景图", TINT, ACCENT, true);
-        bgPick.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
+        c.addView(arrowRow(Glyph.IMAGE, "从相册选择背景图", null, new Runnable() {
+            public void run() {
                 pickBg();
             }
-        });
-        LinearLayout.LayoutParams bpp = (LinearLayout.LayoutParams) bgPick.getLayoutParams();
-        bpp.topMargin = dp(6);
-        bpp.bottomMargin = dp(8);
-        c.addView(bgPick);
+        }));
         bgStatus = note("");
         c.addView(bgStatus);
         vehStatus = note("");
         c.addView(vehStatus);
 
-        c.addView(divider());
         vehPath = field("手工指定图片路径（一般不用填）");
         vehPath.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             public void onFocusChange(View v, boolean has) {
@@ -685,7 +730,6 @@ public class SettingsActivity extends Activity {
         c.addView(row(Glyph.INFO, "有效期显示为 9999.12.31",
                 "只看样子：九号里「服务有效期：2027.02.22」这类文字统一显示成 9999.12.31；不改真实数据。", fakeExpiryOn));
 
-        c.addView(divider());
         autoCheckOn = mkSwitch();
         boolean acv = false;
         try {
@@ -715,7 +759,6 @@ public class SettingsActivity extends Activity {
             }
         });
         d.addView(row(Glyph.INFO, "详细日志", "排查问题时打开，会把车控、H5 接口、图片节点都写进日志", apiLogSw));
-        d.addView(divider());
         confStatus = note("配置通道：检查中…");
         confStatus.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -732,16 +775,15 @@ public class SettingsActivity extends Activity {
     private LinearLayout buildAboutTab() {
         LinearLayout t = tabBody();
         LinearLayout c = section(t, "关于");
-
         c.addView(note("当前版本 " + VER + " · 适配九号出行 6.10.11"));
 
-        final TextView updNote = note("点下面的按钮去 GitHub 看有没有新版本。");
-        c.addView(updNote);
-        final TextView updBtn = mkButton("检测更新", TINT, ACCENT, false);
+        final TextView updNote = note("点「检测更新」去 GitHub 看有没有新版本。");
         final boolean[] updBusy = new boolean[]{false};
         final String[] updFound = new String[]{null};
-        updBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
+        final String[] updLabel = new String[]{"检测更新"};
+        final LinearLayout[] updRow = new LinearLayout[1];
+        updRow[0] = arrowRow(Glyph.SPARK, "检测更新", "只在点了这一行的时候联网查一次", new Runnable() {
+            public void run() {
                 if (updFound[0] != null) {
                     openUrl(updFound[0]);
                     return;
@@ -750,7 +792,7 @@ public class SettingsActivity extends Activity {
                     return;
                 }
                 updBusy[0] = true;
-                updBtn.setText("正在检测…");
+                updNote.setText("正在检测…");
                 new Thread(new Runnable() {
                     public void run() {
                         String okv = null;
@@ -767,51 +809,54 @@ public class SettingsActivity extends Activity {
                                 updBusy[0] = false;
                                 if (fOk != null) {
                                     String[] p = fOk.split("\\|");
-                                    updNote.setText("发现新版本 " + p[0] + "（" + p[2] + " 字节）");
+                                    updNote.setText("发现新版本 " + p[0] + "，再点这一行开始下载");
                                     updFound[0] = p[1];
-                                    updBtn.setText("下载 " + p[0]);
+                                    updLabel[0] = "下载 " + p[0];
                                 } else if (fErr != null) {
                                     updNote.setText("检测失败：" + fErr);
-                                    updBtn.setText("检测更新");
                                 } else {
                                     updNote.setText("已是最新版本");
-                                    updBtn.setText("检测更新");
                                 }
+                                refreshUpdateLabel(updRow[0], updLabel[0]);
                             }
                         });
                     }
                 }).start();
             }
         });
-        c.addView(updBtn);
+        c.addView(updRow[0]);
+        c.addView(updNote);
 
-        c.addView(divider());
-        c.addView(row(Glyph.INFO, "项目主页", REPO, null));
-        TextView gh = mkButton("打开 GitHub 项目页", TINT, ACCENT, false);
-        gh.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
+        LinearLayout c2 = section(t, "链接");
+        c2.addView(arrowRow(Glyph.INFO, "项目主页", REPO, new Runnable() {
+            public void run() {
                 openUrl(REPO);
             }
-        });
-        c.addView(gh);
-        c.addView(row(Glyph.INFO, "酷安主页", HOME, null));
-        TextView me = mkButton("打开酷安主页", TINT, ACCENT, false);
-        me.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
+        }));
+        c2.addView(arrowRow(Glyph.INFO, "酷安主页", HOME, new Runnable() {
+            public void run() {
                 openUrl(HOME);
             }
-        });
-        c.addView(me);
+        }));
 
-        c.addView(divider());
-        TextView reset = mkButton("清空所有配置", RED_TINT, RED, false);
-        reset.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
+        LinearLayout c3 = section(t, "其它");
+        c3.addView(dangerRow("清空所有配置", "配置文件、图片缓存和这些开关都会被删掉", new Runnable() {
+            public void run() {
                 clear();
             }
-        });
-        c.addView(reset);
+        }));
         return t;
+    }
+
+    private void refreshUpdateLabel(LinearLayout row, String text) {
+        if (row == null) {
+            return;
+        }
+        LinearLayout col = (LinearLayout) row.getChildAt(1);
+        if (col == null || col.getChildCount() == 0) {
+            return;
+        }
+        ((TextView) col.getChildAt(0)).setText(text);
     }
 
     private View buildUiLegacy() {
