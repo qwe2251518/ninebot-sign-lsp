@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- package / versionCode / versionName 由 Gradle 的 namespace + defaultConfig 提供；
+     旧 build.ps1 的打包清单另存为 AndroidManifest.legacy.xml（含 package 属性），保持回滚可用。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.ninebotsign.lsp"
     android:versionCode="330"
     android:versionName="3.2">
-
-    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

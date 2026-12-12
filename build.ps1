@@ -60,7 +60,7 @@ if (-not (Test-Path "$mod\res")) { Fail "找不到 res 目录: $mod\res（设置
 if ($LASTEXITCODE -ne 0) { Fail "aapt2 compile failed" }
 
 Step 5 "aapt2 link -> base.apk (manifest + res)"
-& "$bt\aapt2.exe" link -o "$build\base.apk" --manifest "$mod\AndroidManifest.xml" -I "$aj" -R "$build\res.zip" --min-sdk-version 26 --target-sdk-version 34
+& "$bt\aapt2.exe" link -o "$build\base.apk" --manifest "$mod\AndroidManifest.legacy.xml" -I "$aj" -R "$build\res.zip" --min-sdk-version 26 --target-sdk-version 34
 if ($LASTEXITCODE -ne 0) { Fail "aapt2 link failed" }
 
 Step 6 "add classes.dex and assets/xposed_init into the apk"
