@@ -25,7 +25,7 @@ public class ConfProvider extends ContentProvider {
 
             "fakeExpiry",
 
-            "autoShare", "fakeShare", "postId", "apiLog"};
+            "autoShare", "fakeShare", "shareBg", "postId", "apiLog"};
 
     public boolean onCreate() {
         return true;

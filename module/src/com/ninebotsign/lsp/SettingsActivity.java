@@ -76,6 +76,7 @@ public class SettingsActivity extends Activity {
     private Switch apiLogSw;
     private Switch autoShareSw;
     private Switch fakeShareSw;
+    private Switch bgShareSw;
     private android.widget.EditText postIdIn;
 
     private boolean energyTouched = false;
@@ -483,6 +484,17 @@ public class SettingsActivity extends Activity {
             }
         });
         nC.addView(row(Glyph.INFO, "伪造分享（不打开微信）", "点分享后直接算成功，不拉起微信、也不会真的发出去。", fakeShareSw));
+        bgShareSw = mkSwitch();
+        bgShareSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
+                if (!loading) {
+                    save(true);
+                }
+            }
+        });
+        nC.addView(row(Glyph.INFO, "后台静默分享（不占屏）",
+                "复用上一次真实分享抓到的请求体，后台直接发给服务器，不打开帖子页、不弹系统分享面板。"
+                        + "需要先用上面的「自动分享并领取」成功跑过一次，把请求体存下来。", bgShareSw));
         postIdIn = new android.widget.EditText(this);
         postIdIn.setHint("自定义帖子 ID（默认 22716571）");
         postIdIn.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -738,6 +750,9 @@ public class SettingsActivity extends Activity {
         if (fakeShareSw != null) {
             fakeShareSw.setChecked("1".equals(p.getString("fakeShare", "0")));
         }
+        if (bgShareSw != null) {
+            bgShareSw.setChecked("1".equals(p.getString("shareBg", "0")));
+        }
         if (postIdIn != null) {
             postIdIn.setText(p.getString("postId", "22716571"));
         }
@@ -844,6 +859,7 @@ public class SettingsActivity extends Activity {
 
         m.put("autoShare", autoShareSw != null && autoShareSw.isChecked() ? "1" : "0");
         m.put("fakeShare", fakeShareSw != null && fakeShareSw.isChecked() ? "1" : "0");
+        m.put("shareBg", bgShareSw != null && bgShareSw.isChecked() ? "1" : "0");
         m.put("postId", postIdIn != null && postIdIn.getText().toString().trim().length() > 0 ? postIdIn.getText().toString().trim() : "22716571");
         m.put("fakeExpiry", fakeExpiryOn != null && fakeExpiryOn.isChecked() ? "1" : "0");
         m.put("apiLog", apiLogSw != null && apiLogSw.isChecked() ? "1" : "0");

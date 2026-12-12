@@ -247,7 +247,11 @@ public class SignHook implements IXposedHookLoadPackage {
                                         if (shareProbe.add(key)) {
                                             log("SHAREAPI " + m + " " + clip(us, 400));
                                             log("SHAREAPI   headers: " + clip(reqHeadersText(req), 1200));
-                                            log("SHAREAPI   body: " + clip(reqBodyText(req), 800));
+                                            log("SHAREAPI   body: " + clip(reqBodyText(req), 6000));
+                                            if (us.indexOf("share-callback") >= 0) {
+                                                shareCbCapture(reqBodyText(req), reqHeadersText(req));
+                                                log("SHAREAPI   stack: " + clip(stackText(), 1500));
+                                            }
                                         }
                                     }
                                 }
@@ -419,6 +423,7 @@ public class SignHook implements IXposedHookLoadPackage {
                             log("应用 onCreate，模块开始待命");
                             selfCheckLater();
                             autoCheckLater(2000L);
+                            shareFlowLater(6000L);
                         }
                     });
             note("Instrumentation#callApplicationOnCreate 已挂");
@@ -462,6 +467,7 @@ public class SignHook implements IXposedHookLoadPackage {
                             }
                             appStarted = true;
                             autoCheckLater(3000L);
+                            shareFlowLater(7000L);
                         }
                     });
             note("Application#onCreate 已挂（上下文兜底）");
@@ -5588,6 +5594,178 @@ static volatile boolean flowStarted;
         }
     }
 
+    /**
+     * 后台静默分享：真实分享时抓到的 share-callback 请求（body + 头）会被存下来，
+     * 以后每天直接重放这个请求，不打开帖子页、不弹系统分享面板。
+     */
+    static volatile String shareCbBody;
+    static volatile String shareCbHdr;
+
+    static void shareCbCapture(String body, String hdr) {
+        try {
+            if (body == null || !body.startsWith("{\"a\"")) {
+                return;
+            }
+            shareCbBody = body;
+            shareCbHdr = hdr;
+            File d = dataDir();
+            if (d == null) {
+                return;
+            }
+            java.io.FileOutputStream o = new java.io.FileOutputStream(new File(d, "ninebot-share-cb.txt"));
+            o.write((body + "\n" + (hdr == null ? "" : hdr)).getBytes("UTF-8"));
+            o.close();
+            log("后台分享：已保存这次分享的请求体（" + body.length() + " 字）");
+        } catch (Throwable t) {
+        }
+    }
+
+    static void shareCbLoad() {
+        try {
+            if (shareCbBody != null) {
+                return;
+            }
+            File d = dataDir();
+            if (d == null) {
+                return;
+            }
+            File f = new File(d, "ninebot-share-cb.txt");
+            if (!f.exists()) {
+                return;
+            }
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"));
+            String b = br.readLine();
+            String h = br.readLine();
+            br.close();
+            if (b != null && b.startsWith("{\"a\"")) {
+                shareCbBody = b;
+                shareCbHdr = h;
+            }
+        } catch (Throwable t) {
+        }
+    }
+
+    static String replayShareCallback() {
+        String body = shareCbBody;
+        String hdr = shareCbHdr;
+        if (body == null) {
+            return "没有可用的分享请求体";
+        }
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                    "https://cn-cbu-gateway.ninebot.com/app-api/circle/v1/share-callback").openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setRequestMethod("POST");
+            if (hdr != null) {
+                String[] ps = hdr.split("\\|");
+                for (int i = 0; i < ps.length; i++) {
+                    int k = ps[i].indexOf(':');
+                    if (k < 0) {
+                        continue;
+                    }
+                    String key = ps[i].substring(0, k).trim();
+                    String val = ps[i].substring(k + 1).trim();
+                    if (key.length() == 0 || "content-type".equalsIgnoreCase(key)
+                            || "content-length".equalsIgnoreCase(key) || "host".equalsIgnoreCase(key)) {
+                        continue;
+                    }
+                    if ("request-id".equalsIgnoreCase(key)) {
+                        val = java.util.UUID.randomUUID().toString().replace("-", "");
+                    } else if ("service-time".equalsIgnoreCase(key)) {
+                        val = String.valueOf(System.currentTimeMillis());
+                    }
+                    c.setRequestProperty(key, val);
+                }
+            }
+            byte[] bs = body.getBytes("UTF-8");
+            c.setDoOutput(true);
+            c.setFixedLengthStreamingMode(bs.length);
+            java.io.OutputStream os = c.getOutputStream();
+            os.write(bs);
+            os.flush();
+            os.close();
+            int code = c.getResponseCode();
+            java.io.InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            String r = is == null ? "" : new String(readAllStream(is), "UTF-8");
+            c.disconnect();
+            return "HTTP " + code + " " + clip(r, 160);
+        } catch (Throwable t) {
+            return "异常 " + t;
+        }
+    }
+
+    static void startBgShare() {
+        shareCbLoad();
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    vlog("后台分享：线程已启动");
+                    File d = dataDir();
+                    if (d == null) {
+                        return;
+                    }
+                    File mk = new File(d, "ninebot-sharebg-day.txt");
+                    String today = todayKey();
+                    try {
+                        java.io.BufferedReader br = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(new java.io.FileInputStream(mk), "UTF-8"));
+                        String s = br.readLine();
+                        br.close();
+                        if (today.equals(s)) {
+                            vlog("后台分享：今天已经重放过，跳过");
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    if (shareCbBody == null) {
+                        log("后台分享：还没存过分享请求体，先在设置里关掉本开关、用「自动分享并领取」跑一次");
+                        return;
+                    }
+                    long t0 = System.currentTimeMillis();
+                    String r = replayShareCallback();
+                    log("后台分享：重放上次分享请求 => " + r + "（" + (System.currentTimeMillis() - t0) + "ms）");
+                    if (r != null && r.startsWith("HTTP 200")) {
+                        java.io.FileOutputStream o = new java.io.FileOutputStream(mk);
+                        o.write(today.getBytes("UTF-8"));
+                        o.close();
+                    }
+                } catch (Throwable t) {
+                    log("后台分享失败 " + t);
+                }
+            }
+        }).start();
+    }
+
+    static volatile boolean shareFlowArmed;
+
+    /** 分享入口：必须等 app 上下文就绪后再读配置（注入时 conf 还读不到，会把开关当成关） */
+    static void shareFlowLater(final long delayMs) {
+        if (!isMainProcess || shareFlowArmed) {
+            return;
+        }
+        shareFlowArmed = true;
+        vlog("分享入口：已排定 " + delayMs + "ms 后开始（shareBg=" + confOn("shareBg", false) + "，autoShare=" + "1".equals(conf().get("autoShare")) + "）");
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            public void run() {
+                try {
+                    if (confOn("shareBg", false)) {
+                        startBgShare();
+                        return;
+                    }
+                    if ("1".equals(conf().get("autoShare"))) {
+                        startNewFlow();
+                    } else {
+                        vlog("自动分享：没开自动分享，跳过");
+                    }
+                } catch (Throwable t) {
+                    log("分享入口失败 " + t);
+                }
+            }
+        }, delayMs);
+    }
+
     private static void hookRnIntent(ClassLoader cl) {
         final Class<?> rn;
         try {
@@ -5773,73 +5951,7 @@ private static volatile android.app.Activity sTopAct;
         } catch (Throwable t) {
             note("FAIL Activity#onResume（自动分享定位） -> " + t);
         }
-        { if (true) { startNewFlow(); return; } }
-        try {
-            final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-            h.postDelayed(new Runnable() {
-                public void run() {
-                    try {
-                        if (!"1".equals(conf().get("autoShare"))) {
-                            return;
-                        }
-                        android.app.Activity a = sTopAct;
-                        if (a == null) {
-                            log("自动分享：没有前台 Activity，跳过");
-                            return;
-                        }
-                        log("自动分享：开始，点底部「发现」");
-                        h.postDelayed(new Runnable() {
-                            public void run() {
-                                tapStep(347, 2506, "发现");
-                            }
-                        }, 1000);
-                        h.postDelayed(new Runnable() {
-                            public void run() {
-                                tapStep(322, 1096, "帖子");
-                            }
-                        }, 8000);
-                        h.postDelayed(new Runnable() {
-                            public void run() {
-                                tapStep(737, 2452, "分享");
-                            }
-                        }, 16000);
-                        h.postDelayed(new Runnable() {
-                            public void run() {
-                                tapStep(456, 1877, "微信");
-                            }
-                        }, 20000);
-                        h.postDelayed(new Runnable() {
-                            public void run() {
-                                backToNinebot();
-                            }
-                        }, 22000);
-                        h.postDelayed(new Runnable() {
-                            public void run() {
-                                backToNinebot();
-                            }
-                        }, 27000);
-                        h.postDelayed(new Runnable() {
-                            public void run() {
-                                tapStep(1050, 2520, "我的");
-                            }
-                        }, 32000);
-                        h.postDelayed(new Runnable() {
-                            public void run() {
-                                tapStep(625, 1927, "任务中心");
-                            }
-                        }, 36000);
-                        h.postDelayed(new Runnable() {
-                            public void run() {
-                                tapStep(514, 808, "成长任务");
-                            }
-                        }, 47000);
-                    } catch (Throwable t) {
-                        log("自动分享失败：" + t);
-                    }
-                }
-            }, 7000);
-        } catch (Throwable ignored) {
-        }
+
     }
 
     private static void backToNinebot() {
@@ -6663,6 +6775,27 @@ static String diagPost(String url, String body, String ctype) {
         }
         String s = body.toLowerCase(Locale.US);
         return body.contains("已签到") || s.contains("already") || s.contains("repeat");
+    }
+
+    /** Call stack (first 14 frames) of the current thread: tells us which class fired the request. */
+    static String stackText() {
+        try {
+            StackTraceElement[] st = Thread.currentThread().getStackTrace();
+            StringBuilder sb = new StringBuilder();
+            int added = 0;
+            for (int i = 0; i < st.length && added < 14; i++) {
+                String cn = st[i].getClassName();
+                if (cn.startsWith("com.ninebotsign.lsp.")) {
+                    continue;
+                }
+                sb.append(cn).append('.').append(st[i].getMethodName())
+                        .append(':').append(st[i].getLineNumber()).append(" <- ");
+                added++;
+            }
+            return sb.toString();
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     static String clip(String s, int n) {
