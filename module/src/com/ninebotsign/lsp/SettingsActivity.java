@@ -77,6 +77,9 @@ public class SettingsActivity extends Activity {
     private Switch autoShareSw;
     private Switch fakeShareSw;
     private Switch bgShareSw;
+    private android.widget.RadioButton rbShareWx;
+    private android.widget.RadioButton rbShareMore;
+    private android.widget.RadioButton rbShareBg;
     private android.widget.EditText postIdIn;
 
     private boolean energyTouched = false;
@@ -182,6 +185,32 @@ public class SettingsActivity extends Activity {
         Switch s = new MiuiSwitch(this);
         return s;
     }
+
+    private android.widget.RadioButton mkRadio() {
+        android.widget.RadioButton r = new android.widget.RadioButton(this);
+        r.setButtonTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        return r;
+    }
+
+    private void bindRadio(final android.widget.RadioButton rb, final String mode) {
+        rb.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (loading) {
+                    return;
+                }
+                pickShareMode(mode);
+            }
+        });
+    }
+
+    private void pickShareMode(String mode) {
+        String m = mode == null ? "" : mode;
+        rbShareWx.setChecked("wx".equals(m));
+        rbShareMore.setChecked("more".equals(m));
+        rbShareBg.setChecked("bg".equals(m));
+        save(true);
+    }
+
 
     static final class MiuiSwitch extends Switch {
         MiuiSwitch(android.content.Context c) {
@@ -412,7 +441,7 @@ public class SettingsActivity extends Activity {
                 save(true);
             }
         });
-        c2.addView(row(Glyph.IMAGE, "替换主页背景图（测试版）", "仅支持 root；图会被推到九号自己的目录。测试版：效果可能不稳", bgOn));
+        c2.addView(row(Glyph.IMAGE, "替换主页背景图", "仅支持 root；图会被推到九号自己的目录。", bgOn));
         c2.addView(divider());
         TextView bgPick = mkButton("从相册选择背景图", TINT, ACCENT, true);
         bgPick.setOnClickListener(new View.OnClickListener() {
@@ -465,36 +494,16 @@ public class SettingsActivity extends Activity {
                 fakeExpiryOn));
 
         LinearLayout nC = c1;
-        autoShareSw = mkSwitch();
-        autoShareSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(CompoundButton v, boolean checked) {
-                if (!loading) {
-                    save(true);
-                }
-            }
-        });
-        nC.addView(noteRow("自动领 N币"));
-        nC.addView(row(Glyph.INFO, "自动分享并领取", "打开九号后自己走一遍「分享到微信」并领取当天的 N 币；微信不会真的弹出来。", autoShareSw));
-        fakeShareSw = mkSwitch();
-        fakeShareSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(CompoundButton v, boolean checked) {
-                if (!loading) {
-                    save(true);
-                }
-            }
-        });
-        nC.addView(row(Glyph.INFO, "伪造分享（不打开微信）", "点分享后直接算成功，不拉起微信、也不会真的发出去。", fakeShareSw));
-        bgShareSw = mkSwitch();
-        bgShareSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(CompoundButton v, boolean checked) {
-                if (!loading) {
-                    save(true);
-                }
-            }
-        });
-        nC.addView(row(Glyph.INFO, "后台静默分享（不占屏）",
-                "复用上一次真实分享抓到的请求体，后台直接发给服务器，不打开帖子页、不弹系统分享面板。"
-                        + "需要先用上面的「自动分享并领取」成功跑过一次，把请求体存下来。", bgShareSw));
+        nC.addView(noteRow("签到并分享"));
+        rbShareWx = mkRadio();
+        bindRadio(rbShareWx, "wx");
+        nC.addView(row(Glyph.INFO, "转发到微信（原版）", "点分享后选微信把帖子转给微信好友；这台设备没装微信时会被跳过。", rbShareWx));
+        rbShareMore = mkRadio();
+        bindRadio(rbShareMore, "more");
+        nC.addView(row(Glyph.INFO, "点「更多」", "点分享后在面板里点「更多」；点开即算分享，不用真的发出去。", rbShareMore));
+        rbShareBg = mkRadio();
+        bindRadio(rbShareBg, "bg");
+        nC.addView(row(Glyph.INFO, "后台静默分享（不占屏）", "复用上一次真实分享抓到的请求体，后台直接发给服务器；不打开帖子页、不弹出分享面板。", rbShareBg));
         postIdIn = new android.widget.EditText(this);
         postIdIn.setHint("自定义帖子 ID（默认 22716571）");
         postIdIn.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -744,14 +753,15 @@ public class SettingsActivity extends Activity {
         }
         nitroTouched = false;
 
-        if (autoShareSw != null) {
-            autoShareSw.setChecked("1".equals(p.getString("autoShare", "0")));
-        }
-        if (fakeShareSw != null) {
-            fakeShareSw.setChecked("1".equals(p.getString("fakeShare", "0")));
-        }
-        if (bgShareSw != null) {
-            bgShareSw.setChecked("1".equals(p.getString("shareBg", "0")));
+        if (rbShareWx != null) {
+            String sm = p.getString("shareMode", "");
+            if (sm == null || sm.length() == 0) {
+                sm = "1".equals(p.getString("shareBg", "0")) ? "bg"
+                        : ("1".equals(p.getString("autoShare", "0")) ? "more" : "wx");
+            }
+            rbShareWx.setChecked("wx".equals(sm));
+            rbShareMore.setChecked("more".equals(sm));
+            rbShareBg.setChecked("bg".equals(sm));
         }
         if (postIdIn != null) {
             postIdIn.setText(p.getString("postId", "22716571"));
@@ -857,9 +867,13 @@ public class SettingsActivity extends Activity {
         m.put("vnitro", nVal == null ? "" : nVal);
 
 
-        m.put("autoShare", autoShareSw != null && autoShareSw.isChecked() ? "1" : "0");
-        m.put("fakeShare", fakeShareSw != null && fakeShareSw.isChecked() ? "1" : "0");
-        m.put("shareBg", bgShareSw != null && bgShareSw.isChecked() ? "1" : "0");
+        String sm = "wx";
+        if (rbShareMore != null && rbShareMore.isChecked()) sm = "more";
+        if (rbShareBg != null && rbShareBg.isChecked()) sm = "bg";
+        m.put("shareMode", sm);
+        m.put("autoShare", "bg".equals(sm) ? "0" : "1");
+        m.put("shareBg", "bg".equals(sm) ? "1" : "0");
+        m.put("fakeShare", sp().getString("fakeShare", "0"));
         m.put("postId", postIdIn != null && postIdIn.getText().toString().trim().length() > 0 ? postIdIn.getText().toString().trim() : "22716571");
         m.put("fakeExpiry", fakeExpiryOn != null && fakeExpiryOn.isChecked() ? "1" : "0");
         m.put("apiLog", apiLogSw != null && apiLogSw.isChecked() ? "1" : "0");

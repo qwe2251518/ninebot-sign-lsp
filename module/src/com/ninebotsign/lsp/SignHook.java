@@ -5738,6 +5738,25 @@ static volatile boolean flowStarted;
         }).start();
     }
 
+    /** 分享方式：wx=转发微信（原版）、more=点「更多」、bg=后台静默重放；空=不开 */
+    /** 分享方式：wx=转发微信（原版）、more=点「更多」、bg=后台静默重放；空=不开 */
+    static String shareMode() {
+        try {
+            String m = conf().get("shareMode");
+            if ("wx".equals(m) || "more".equals(m) || "bg".equals(m)) {
+                return m;
+            }
+            if (confOn("shareBg", false)) {
+                return "bg";
+            }
+            if ("1".equals(conf().get("autoShare"))) {
+                return "more";
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
     static volatile boolean shareFlowArmed;
 
     /** 分享入口：必须等 app 上下文就绪后再读配置（注入时 conf 还读不到，会把开关当成关） */
@@ -5750,15 +5769,17 @@ static volatile boolean flowStarted;
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
             public void run() {
                 try {
-                    if (confOn("shareBg", false)) {
+                    String sm = shareMode();
+                    if (sm.length() == 0) {
+                        vlog("自动分享：没选分享方式，跳过");
+                        return;
+                    }
+                    vlog("自动分享：本次方式=" + sm);
+                    if ("bg".equals(sm)) {
                         startBgShare();
                         return;
                     }
-                    if ("1".equals(conf().get("autoShare"))) {
-                        startNewFlow();
-                    } else {
-                        vlog("自动分享：没开自动分享，跳过");
-                    }
+                    startNewFlow();
                 } catch (Throwable t) {
                     log("分享入口失败 " + t);
                 }
@@ -6455,9 +6476,13 @@ private static volatile android.app.Activity sTopAct;
                             return;
                         }
                     }
+                    String want = "wx".equals(shareMode()) ? "微信" : "更多";
                     if (panelShown("更多") || panelShown("微信") || panelShown("朋友圈")) {
-                        log("自动分享：分享面板已出现（点开即算分享，不用真的发出去）");
-                        boolean hit = tapText("更多");
+                        log("自动分享：分享面板已出现，按「" + want + "」点一下（点开即算分享，不用真的发出去）");
+                        boolean hit = tapText(want);
+                        if (!hit && !"更多".equals(want) && panelShown("更多")) {
+                            hit = tapText("更多");
+                        }
                         if (!hit && panelShown("微信")) {
                             hit = tapText("微信");
                         }
