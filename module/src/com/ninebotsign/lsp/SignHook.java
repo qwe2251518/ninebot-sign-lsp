@@ -1503,6 +1503,17 @@ public class SignHook implements IXposedHookLoadPackage {
                                 if (page == null || v == page || !bgUnder(v, page)) {
                                     return;
                                 }
+                                if (bgIsFade(v, page)) {
+                                    Object f = p.args[0];
+                                    if (f != null) {
+                                        String fn = f.getClass().getSimpleName();
+                                        if ("GradientDrawable".equals(fn) || fn.endsWith("BitmapDrawable")) {
+                                            p.args[0] = null;
+                                            vlog("\u80cc\u666f\u56fe\uff1a\u62e6\u4f4f\u6e10\u9690\u6761 " + fn);
+                                            return;
+                                        }
+                                    }
+                                }
                                 if (v.getWidth() < page.getWidth() * 0.95f
                                         || v.getHeight() < page.getHeight() * 0.5f) {
                                     return;
@@ -1609,6 +1620,31 @@ public class SignHook implements IXposedHookLoadPackage {
      * Paint ONE fixed background layer on the vehicle page only: the page root does not scroll,
      * so the image stays put while the content above it scrolls. Other pages are left untouched.
      */
+    /** Full-width gradient strips (vHeadBgBottom and the like) fade the page to white: clear those too. */
+    private static boolean bgIsFade(android.view.View v, android.view.View page) {
+        try {
+            if (v == null || page == null || v == page) {
+                return false;
+            }
+            int pw = page.getWidth();
+            int ph = page.getHeight();
+            if (pw <= 0 || ph <= 0) {
+                return false;
+            }
+            if ("vHeadBgBottom".equals(bgResName(v))) {
+                return true;
+            }
+            int w = v.getWidth();
+            int h = v.getHeight();
+            if (w >= pw * 0.95f && h >= 120 && h <= ph * 0.45f && v.getBackground() != null) {
+                String dn = v.getBackground().getClass().getSimpleName();
+                return "GradientDrawable".equals(dn) || dn.endsWith("BitmapDrawable");
+            }
+        } catch (Throwable t) {
+        }
+        return false;
+    }
+
     /** Opaque backdrop of the app would hide our fixed layer: clear the page-sized ones only. */
     private static void bgClearBackdrop(android.view.View root, android.view.View page) {
         try {
@@ -1637,6 +1673,11 @@ public class SignHook implements IXposedHookLoadPackage {
                 } else if (idn != null && "ivBg".equals(idn) && v instanceof android.widget.ImageView) {
                     ((android.widget.ImageView) v).setImageDrawable(null);
                     vlog("\u80cc\u666f\u56fe\uff1a\u6e05\u6389 ivBg \u7684\u56fe");
+                } else if (bgIsFade(v, page) && v.getBackground() != null) {
+                    String dn = v.getBackground().getClass().getSimpleName();
+                    v.setBackground(null);
+                    vlog("\u80cc\u666f\u56fe\uff1a\u6e05\u6389\u6e10\u9690\u6761 " + v.getClass().getSimpleName()
+                            + " " + w + "x" + h + " bg=" + dn);
                 } else if (w >= pw * 0.95f && h >= ph * 0.5f && v.getBackground() != null) {
                     android.graphics.drawable.Drawable d = v.getBackground();
                     String dn = d.getClass().getSimpleName();
