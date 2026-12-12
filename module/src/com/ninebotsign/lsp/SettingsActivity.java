@@ -23,6 +23,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -83,6 +84,16 @@ public class SettingsActivity extends Activity {
     private android.widget.EditText postIdIn;
 
     private boolean energyTouched = false;
+    private ScrollView uiScroll;
+    private LinearLayout tabHost;
+    private LinearLayout tabSign;
+    private LinearLayout tabLook;
+    private LinearLayout tabLab;
+    private LinearLayout tabAbout;
+    private final Glyph[] navGlyphs = new Glyph[4];
+    private final TextView[] navLabels = new TextView[4];
+    private int curTab = -1;
+    private static final String[] TAB_TITLES = {"签到", "外观", "实验", "关于"};
     private boolean nitroTouched = false;
     private EditText vehPath;
     private TextView vehStatus;
@@ -299,7 +310,7 @@ public class SettingsActivity extends Activity {
     }
 
     static final class Glyph extends View {
-        static final int CHECK = 1, IMAGE = 2, INFO = 5;
+        static final int CHECK = 1, IMAGE = 2, INFO = 5, SPARK = 7;
         private final int kind;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -311,6 +322,11 @@ public class SettingsActivity extends Activity {
             p.setStrokeJoin(Paint.Join.ROUND);
             p.setStrokeWidth(1.7f * c.getResources().getDisplayMetrics().density);
             p.setColor(SUB);
+        }
+
+        void setTint(int c) {
+            p.setColor(c);
+            invalidate();
         }
 
         protected void onDraw(Canvas cv) {
@@ -334,6 +350,11 @@ public class SettingsActivity extends Activity {
                 path.lineTo(l + 10.5f * u, t + 12.5f * u);
                 path.lineTo(l + 15 * u, t + 17.5f * u);
                 cv.drawPath(path, p);
+            } else if (kind == SPARK) {
+                cv.drawLine(l + 12 * u, t + 4.2f * u, l + 12 * u, t + 19.8f * u, p);
+                cv.drawLine(l + 4.2f * u, t + 12 * u, l + 19.8f * u, t + 12 * u, p);
+                cv.drawLine(l + 6.6f * u, t + 6.6f * u, l + 17.4f * u, t + 17.4f * u, p);
+                cv.drawLine(l + 17.4f * u, t + 6.6f * u, l + 6.6f * u, t + 17.4f * u, p);
             } else {
                 cv.drawCircle(l + 12 * u, t + 12 * u, 8.5f * u, p);
                 cv.drawLine(l + 12 * u, t + 11 * u, l + 12 * u, t + 16.5f * u, p);
@@ -389,6 +410,411 @@ public class SettingsActivity extends Activity {
     }
 
     private View buildUi() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(BG);
+
+        uiScroll = new ScrollView(this);
+        uiScroll.setFillViewport(true);
+        uiScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(0, dp(18), 0, dp(104));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(26), dp(2), dp(26), dp(8));
+        TextView title = label("九号自动签到", 27, TEXT);
+        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        head.addView(title);
+        TextView sub = label("v" + VER + " · 给九号出行加点自动化", 13, SUB);
+        sub.setPadding(0, dp(6), 0, 0);
+        head.addView(sub);
+        page.addView(head);
+
+        tabHost = new LinearLayout(this);
+        tabHost.setOrientation(LinearLayout.VERTICAL);
+        page.addView(tabHost);
+
+        uiScroll.addView(page);
+        root.addView(uiScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        root.addView(buildNavBar(), navParams());
+        // 四个页一次建好，load() 才能一次性回填所有控件状态
+        bodyOf(0);
+        bodyOf(1);
+        bodyOf(2);
+        bodyOf(3);
+        showTab(0);
+        return root;
+    }
+
+    private FrameLayout.LayoutParams navParams() {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.setMargins(dp(18), 0, dp(18), dp(18));
+        return lp;
+    }
+
+    private LinearLayout buildNavBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable g = round(0xFFFFFFFF, 30);
+        g.setStroke(Math.max(1, dp(0.5f)), 0x14000000);
+        bar.setBackground(g);
+        try {
+            bar.setElevation(dp(10));
+        } catch (Throwable t) {
+        }
+        for (int i = 0; i < TAB_TITLES.length; i++) {
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            Glyph gl = new Glyph(this, i == 0 ? Glyph.CHECK
+                    : (i == 1 ? Glyph.IMAGE : (i == 2 ? Glyph.SPARK : Glyph.INFO)));
+            gl.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
+            TextView tv = label(TAB_TITLES[i], 11, SUB);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(0, dp(4), 0, 0);
+            item.addView(gl);
+            item.addView(tv);
+            navGlyphs[i] = gl;
+            navLabels[i] = tv;
+            final int idx = i;
+            item.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    showTab(idx);
+                }
+            });
+            bar.addView(item);
+        }
+        return bar;
+    }
+
+    private void showTab(int i) {
+        if (curTab == i && tabHost != null && tabHost.getChildCount() > 0) {
+            return;
+        }
+        curTab = i;
+        if (tabHost != null) {
+            tabHost.removeAllViews();
+            tabHost.addView(bodyOf(i), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        for (int k = 0; k < navLabels.length; k++) {
+            boolean on = k == i;
+            if (navGlyphs[k] != null) {
+                navGlyphs[k].setTint(on ? ACCENT : SUB);
+            }
+            if (navLabels[k] != null) {
+                navLabels[k].setTextColor(on ? ACCENT : SUB);
+                navLabels[k].setTypeface(on ? android.graphics.Typeface.DEFAULT_BOLD
+                        : android.graphics.Typeface.DEFAULT);
+            }
+        }
+        if (uiScroll != null) {
+            uiScroll.post(new Runnable() {
+                public void run() {
+                    uiScroll.scrollTo(0, 0);
+                }
+            });
+        }
+    }
+
+    private LinearLayout bodyOf(int i) {
+        if (i == 0) {
+            if (tabSign == null) {
+                tabSign = buildSignTab();
+            }
+            return tabSign;
+        }
+        if (i == 1) {
+            if (tabLook == null) {
+                tabLook = buildLookTab();
+            }
+            return tabLook;
+        }
+        if (i == 2) {
+            if (tabLab == null) {
+                tabLab = buildLabTab();
+            }
+            return tabLab;
+        }
+        if (tabAbout == null) {
+            tabAbout = buildAboutTab();
+        }
+        return tabAbout;
+    }
+
+    private LinearLayout tabBody() {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        return t;
+    }
+
+    private LinearLayout buildSignTab() {
+        LinearLayout t = tabBody();
+        LinearLayout c = section(t, "签到");
+
+        signOn = mkSwitch();
+        signOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
+                if (!loading) {
+                    save(true);
+                }
+            }
+        });
+        c.addView(row(Glyph.CHECK, "自动签到", "打开九号时自动把当天的签到领掉", signOn));
+
+        LinearLayout sc = section(t, "签到并分享");
+
+        rbShareWx = mkRadio();
+        bindRadio(rbShareWx, "wx");
+        sc.addView(row(Glyph.INFO, "转发到微信（原版）",
+                "点分享后选微信把帖子转给微信好友；这台设备没装微信时会被跳过。", rbShareWx));
+        rbShareMore = mkRadio();
+        bindRadio(rbShareMore, "more");
+        sc.addView(row(Glyph.INFO, "点「更多」",
+                "点分享后在面板里点「更多」；点开即算分享，不用真的发出去。", rbShareMore));
+        rbShareBg = mkRadio();
+        bindRadio(rbShareBg, "bg");
+        sc.addView(row(Glyph.INFO, "后台静默分享（不占屏）",
+                "复用上一次真实分享抓到的请求体，后台直接发给服务器；不打开帖子页、不弹出分享面板。", rbShareBg));
+
+        sc.addView(divider());
+        postIdIn = field("自定义帖子 ID（默认 22716571）");
+        postIdIn.setInputType(InputType.TYPE_CLASS_NUMBER);
+        postIdIn.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (!hasFocus && !loading) {
+                    save(true);
+                }
+            }
+        });
+        sc.addView(postIdIn);
+        sc.addView(note("分享用的帖子，留空就用默认值 22716571。"));
+        return t;
+    }
+
+    private LinearLayout buildLookTab() {
+        LinearLayout t = tabBody();
+        LinearLayout c = section(t, "外观");
+
+        vehOn = mkSwitch();
+        vehOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
+                if (!loading) {
+                    save(true);
+                }
+            }
+        });
+        c.addView(row(Glyph.IMAGE, "替换电动车图片", "只改设备页那张车图，其他页面不动。", vehOn));
+        TextView pick = mkButton("从相册选择车图", TINT, ACCENT, true);
+        pick.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pickImage();
+            }
+        });
+        LinearLayout.LayoutParams pp = (LinearLayout.LayoutParams) pick.getLayoutParams();
+        pp.topMargin = dp(6);
+        pp.bottomMargin = dp(10);
+        c.addView(pick);
+
+        c.addView(divider());
+        bgOn = mkSwitch();
+        boolean bgv = false;
+        try {
+            bgv = sp().getBoolean("bgEnabled", false);
+        } catch (Throwable t0) {
+            try {
+                bgv = "1".equals(sp().getString("bgEnabled", ""));
+            } catch (Throwable t1) {
+            }
+        }
+        bgOn.setChecked(bgv);
+        bgOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, boolean c2) {
+                sp().edit().putBoolean("bgEnabled", c2).commit();
+                save(true);
+            }
+        });
+        c.addView(row(Glyph.IMAGE, "替换主页背景图", "固定的一整层，只铺设备页；需要 root 才能把图推到九号目录。", bgOn));
+        TextView bgPick = mkButton("从相册选择背景图", TINT, ACCENT, true);
+        bgPick.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pickBg();
+            }
+        });
+        LinearLayout.LayoutParams bpp = (LinearLayout.LayoutParams) bgPick.getLayoutParams();
+        bpp.topMargin = dp(6);
+        bpp.bottomMargin = dp(8);
+        c.addView(bgPick);
+        bgStatus = note("");
+        c.addView(bgStatus);
+        vehStatus = note("");
+        c.addView(vehStatus);
+
+        c.addView(divider());
+        vehPath = field("手工指定图片路径（一般不用填）");
+        vehPath.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            public void onFocusChange(View v, boolean has) {
+                if (!has && !loading) {
+                    save(true);
+                }
+            }
+        });
+        c.addView(vehPath);
+        return t;
+    }
+
+    private LinearLayout buildLabTab() {
+        LinearLayout t = tabBody();
+        LinearLayout c = section(t, "实验功能");
+
+        fakeExpiryOn = mkSwitch();
+        fakeExpiryOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean checked) {
+                if (!loading) {
+                    save(true);
+                }
+            }
+        });
+        c.addView(row(Glyph.INFO, "有效期显示为 9999.12.31",
+                "只看样子：九号里「服务有效期：2027.02.22」这类文字统一显示成 9999.12.31；不改真实数据。", fakeExpiryOn));
+
+        c.addView(divider());
+        autoCheckOn = mkSwitch();
+        boolean acv = false;
+        try {
+            acv = sp().getBoolean("autoCheck", false);
+        } catch (Throwable t0) {
+            try {
+                acv = "1".equals(sp().getString("autoCheck", ""));
+            } catch (Throwable t1) {
+            }
+        }
+        autoCheckOn.setChecked(acv);
+        autoCheckOn.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, boolean c2) {
+                sp().edit().putString("autoCheck", c2 ? "1" : "0").commit();
+                save(true);
+            }
+        });
+        c.addView(row(Glyph.INFO, "自动检测新版本", "每次打开九号时查一次 GitHub，有新版本就提一下", autoCheckOn));
+
+        LinearLayout d = section(t, "调试");
+        apiLogSw = mkSwitch();
+        apiLogSw.setChecked("1".equals(sp().getString("apiLog", "0")));
+        apiLogSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, boolean c2) {
+                sp().edit().putString("apiLog", c2 ? "1" : "0").commit();
+                save(true);
+            }
+        });
+        d.addView(row(Glyph.INFO, "详细日志", "排查问题时打开，会把车控、H5 接口、图片节点都写进日志", apiLogSw));
+        d.addView(divider());
+        confStatus = note("配置通道：检查中…");
+        confStatus.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (!Environment.isExternalStorageManager()) {
+                    openAllFilesPage();
+                }
+            }
+        });
+        d.addView(confStatus);
+        d.addView(note("改完不用强停九号：注入进程每秒复查一次配置。"));
+        return t;
+    }
+
+    private LinearLayout buildAboutTab() {
+        LinearLayout t = tabBody();
+        LinearLayout c = section(t, "关于");
+
+        c.addView(note("当前版本 " + VER + " · 适配九号出行 6.10.11"));
+
+        final TextView updNote = note("点下面的按钮去 GitHub 看有没有新版本。");
+        c.addView(updNote);
+        final TextView updBtn = mkButton("检测更新", TINT, ACCENT, false);
+        final boolean[] updBusy = new boolean[]{false};
+        final String[] updFound = new String[]{null};
+        updBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (updFound[0] != null) {
+                    openUrl(updFound[0]);
+                    return;
+                }
+                if (updBusy[0]) {
+                    return;
+                }
+                updBusy[0] = true;
+                updBtn.setText("正在检测…");
+                new Thread(new Runnable() {
+                    public void run() {
+                        String okv = null;
+                        String err = null;
+                        try {
+                            okv = checkUpdate();
+                        } catch (Throwable t2) {
+                            err = String.valueOf(t2);
+                        }
+                        final String fOk = okv;
+                        final String fErr = err;
+                        runOnUiThread(new Runnable() {
+                            public void run() {
+                                updBusy[0] = false;
+                                if (fOk != null) {
+                                    String[] p = fOk.split("\\|");
+                                    updNote.setText("发现新版本 " + p[0] + "（" + p[2] + " 字节）");
+                                    updFound[0] = p[1];
+                                    updBtn.setText("下载 " + p[0]);
+                                } else if (fErr != null) {
+                                    updNote.setText("检测失败：" + fErr);
+                                    updBtn.setText("检测更新");
+                                } else {
+                                    updNote.setText("已是最新版本");
+                                    updBtn.setText("检测更新");
+                                }
+                            }
+                        });
+                    }
+                }).start();
+            }
+        });
+        c.addView(updBtn);
+
+        c.addView(divider());
+        c.addView(row(Glyph.INFO, "项目主页", REPO, null));
+        TextView gh = mkButton("打开 GitHub 项目页", TINT, ACCENT, false);
+        gh.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                openUrl(REPO);
+            }
+        });
+        c.addView(gh);
+        c.addView(row(Glyph.INFO, "酷安主页", HOME, null));
+        TextView me = mkButton("打开酷安主页", TINT, ACCENT, false);
+        me.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                openUrl(HOME);
+            }
+        });
+        c.addView(me);
+
+        c.addView(divider());
+        TextView reset = mkButton("清空所有配置", RED_TINT, RED, false);
+        reset.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                clear();
+            }
+        });
+        c.addView(reset);
+        return t;
+    }
+
+    private View buildUiLegacy() {
         ScrollView sc = page("九号自动签到", "v" + VER + " · 自动签到 · 换主页图");
         LinearLayout root = rootOf(sc);
 
