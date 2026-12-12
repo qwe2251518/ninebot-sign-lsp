@@ -8,6 +8,7 @@
 //   * 签名沿用仓库里的 debug.keystore（与 3.2 同一个证书），保证 adb install -r 能直接覆盖。
 plugins {
     id("com.android.application") version "9.5.3"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
 // 工具链目录：与 build.ps1 相同的约定，NINEBOT_TOOLCHAIN 可覆盖
@@ -37,6 +38,8 @@ android {
     sourceSets["main"].apply {
         manifest.srcFile("module/AndroidManifest.xml")
         java.srcDirs("module/src")
+        // Kotlin 与 Java 同目录存放（AGP 9 内置 Kotlin 支持，无需 kotlin-android 插件）
+        kotlin.srcDirs("module/src")
         res.srcDirs("module/res")
         assets.srcDirs("module/assets")
     }
@@ -55,7 +58,14 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // 步骤 A3：R8 只做 shrink（删第三方库未用代码），自家模块类靠 proguard-rules.pro 全量 keep，
+            // 绝不混淆 SignHook / ConfProvider / ConfText / PayloadsPlain / SettingsActivity
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.getByName("ninebot")
         }
         debug {
@@ -69,7 +79,8 @@ android {
     }
 
     buildFeatures {
-        // 步骤 A2 打开 compose = true 并接 Miuix；A1 先保持纯 Java，便于对照
+        // 步骤 A2：设置界面用 Kotlin + Compose + Miuix 真实组件
+        compose = true
         buildConfig = false
     }
 
@@ -82,6 +93,13 @@ android {
 dependencies {
     // 只在编译期提供：XposedBridge / XC_MethodHook / XposedHelpers 等（api-82）
     compileOnly(files("$toolchain/api-82.jar"))
+
+    // 设置界面（A2）：Miuix 真实组件 + 毛玻璃顶栏
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc06")
+    implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc06")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol:0.9.5-rc06")
+    implementation("top.yukonga.miuix.kmp:miuix-blur:0.9.5-rc06")
 }
 
 // 产物统一命名，便于和旧 build.ps1 的 NinebotSign.apk 对照

@@ -2,9 +2,12 @@
 <!-- package / versionCode / versionName 由 Gradle 的 namespace + defaultConfig 提供；
      旧 build.ps1 的打包清单另存为 AndroidManifest.legacy.xml（含 package 属性），保持回滚可用。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:versionCode="330"
     android:versionName="3.2">
 
+    <!-- blur 库声明 minSdk 33，低版本靠运行时 Build.VERSION 判断退回不透明顶栏 -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 只在 Android 9 及以下走「直接写 Pictures 目录」那条退路时用得上 -->
@@ -27,7 +30,8 @@
         android:label="九号自动签到"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
-        android:hasCode="true">
+        android:hasCode="true"
+        tools:overrideLibrary="top.yukonga.miuix.kmp.blur">
 
         <!-- ===== 设置界面（模块自己的 Activity，桌面图标就指向它）===== -->
         <activity
