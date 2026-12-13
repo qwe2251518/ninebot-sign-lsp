@@ -72,7 +72,7 @@ public class ModuleLogicTest {
             + "{\"rewardId\":\"4\",\"rewardType\":1,\"rewardValue\":5},"
             + "{\"rewardId\":\"5\",\"rewardType\":5}]}}";
 
-    static final String LONG_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI5OTk5OTk5OTk5OTk5OSIsInVpZCI6IjQ1OTk5MTcyMSJ9"
+    static final String LONG_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI5OTk5OTk5OTk5OTk5OSIsInVpZCI6IjEyMzQ1Njc4OSJ9"
             + ".I0SD54abcdefghijklmnopqrstuvwxyz0123456789";
 
     public static void main(String[] args) throws Exception {

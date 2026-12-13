@@ -34,3 +34,6 @@ probe/*/
 # Gradle（构建链迁移）
 .gradle/
 local.properties
+# 本机测试产物（截图/录屏/dump，绝不入库）
+_shots/
+cloud-sign-summary.yml
