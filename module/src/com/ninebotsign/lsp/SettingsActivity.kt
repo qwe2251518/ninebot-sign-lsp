@@ -212,6 +212,7 @@ class SettingsActivity : ComponentActivity() {
     private var lastBytes: Long = -1L
     private var lastTick: Long = 0L
     private var pendingInstall = false
+    private var dlFatal by mutableStateOf(false)
     private val SIG_SHA = "79189f4f7babff3823fbec16b42c985f3527cba85036d3b825c699f42692a00b"
 
     private var pendingReq = 0
@@ -241,6 +242,24 @@ class SettingsActivity : ComponentActivity() {
         updateConfStatus()
         ContextCompat.registerReceiver(this, dlReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED)
         resumeDl()
+        if (intent?.getBooleanExtra("fp_selftest", false) == true) {
+            val f = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "fp-selftest.apk")
+            runCatching { f.writeText("selftest") }
+            val u = runCatching { FileProvider.getUriForFile(this, "com.ninebotsign.lsp.fileprovider", f) }.getOrNull()
+            val readBack = runCatching {
+                contentResolver.openInputStream(u ?: Uri.EMPTY)?.use { it.read() }
+            }.getOrNull()
+            Log.i("FPSELFTEST", "file=" + f.absolutePath + " uri=" + u + " read=" + readBack)
+        }
+        if (intent?.getBooleanExtra("install_selftest", false) == true) {
+            val g = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "ninebot-sign-lsp-selftest.apk")
+            runCatching { g.writeText("selftest") }
+            dlTag = "selftest"
+            sp().edit().putString("dlTag", "selftest").apply()
+            dlState = 2
+            Log.i("FPSELFTEST", "install_selftest canInstall=" + canInstall())
+            installApk()
+        }
         setContent {
             val controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.System) }
             MiuixTheme(controller = controller) {
@@ -252,8 +271,16 @@ class SettingsActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updateConfStatus()
-        if (pendingInstall && canInstall()) { pendingInstall = false; installApk() }
         resumeDl()
+        val tag0 = if (dlTag.isNotEmpty()) dlTag else (sp().getString("dlTag", "") ?: "")
+        val ready = dlState == 2 || (tag0.isNotEmpty() && dlFile(tag0).exists())
+        if ((pendingInstall || sp().getBoolean("dlPending", false)) && ready && canInstall()) {
+            pendingInstall = false
+            sp().edit().putBoolean("dlPending", false).apply()
+            if (dlTag.isEmpty()) dlTag = tag0
+            dlState = 2
+            installApk()
+        }
         if ("1" == sp().getString("ui", "")) pushConfAsync()
     }
 
@@ -1452,7 +1479,8 @@ class SettingsActivity : ComponentActivity() {
         updSummary = when (dlState) {
             1 -> "正在下载 " + dlPct + "%"
             2 -> "下载完成，点此安装 v" + dlTag
-            3 -> "下载失败：" + dlErr + if (dlFails >= 2) "，点此打开下载页" else "，点此重试"
+            3 -> if (dlFatal) dlErr + "，点此打开下载页"
+            else "下载失败：" + dlErr + if (dlFails >= 2) "，点此打开下载页" else "，点此重试"
             else -> if (updTag != null) "发现 v" + updTag + "（" + fmtSize(updSize) + "），点此下载"
             else if (updErr != null) "检查失败：" + updErr + "，点此重试"
             else if (updChecked) "已是最新版本（v" + modTag + "）"
@@ -1560,7 +1588,16 @@ class SettingsActivity : ComponentActivity() {
     private fun failDl(msg: String) {
         dlState = 3
         dlErr = msg
+        dlFatal = false
         dlFails++
+        dlPct = 0
+        refreshUpdSummary()
+    }
+
+    private fun blockDl(msg: String) {
+        dlState = 3
+        dlErr = msg
+        dlFatal = true
         dlPct = 0
         refreshUpdSummary()
     }
@@ -1572,10 +1609,11 @@ class SettingsActivity : ComponentActivity() {
             runCatching { f.delete() }
             sp().edit().remove("dlId").apply()
             dlId = -1L
-            failDl(bad)
+            blockDl(bad)
             return
         }
         dlState = 2
+        dlFatal = false
         dlPct = 100
         refreshUpdSummary()
     }
@@ -1607,11 +1645,11 @@ class SettingsActivity : ComponentActivity() {
 
     private fun verifyApk(f: File): String? {
         if (!f.exists() || f.length() == 0L) return "文件不存在"
-        if (updSize > 0 && f.length() != updSize) return "大小不符，已删除重下"
+        if (updSize > 0 && f.length() != updSize) return "大小不符，已阻止安装"
         val dg = updDigest
         if (!dg.isNullOrEmpty()) {
             val want = dg.removePrefix("sha256:").lowercase()
-            if (want != sha256File(f)) return "摘要不符，已删除重下"
+            if (want != sha256File(f)) return "摘要不符，已阻止安装"
         }
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val pi = runCatching { packageManager.getPackageArchiveInfo(f.absolutePath, flags) }.getOrNull() ?: return "读不出包信息"
@@ -1635,6 +1673,7 @@ class SettingsActivity : ComponentActivity() {
         }
         if (!canInstall()) {
             pendingInstall = true
+            sp().edit().putBoolean("dlPending", true).apply()
             runCatching {
                 startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName)))
             }.onFailure { toast("打不开「允许安装未知应用」页面") }
@@ -1648,6 +1687,8 @@ class SettingsActivity : ComponentActivity() {
         val i = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        pendingInstall = false
+        sp().edit().putBoolean("dlPending", false).apply()
         runCatching { startActivity(i) }.onFailure { toast("没有可用的安装器") }
     }
 
@@ -1657,7 +1698,7 @@ class SettingsActivity : ComponentActivity() {
             1 -> { toast("正在下载 " + dlPct + "%"); return }
             2 -> { installApk(); return }
             3 -> {
-                if (dlFails >= 2) {
+                if (dlFatal || dlFails >= 2) {
                     val p = updPage
                     if (p != null) openUrl(p) else checkUpdateNow()
                 } else startDl()
