@@ -28,8 +28,8 @@ android {
         applicationId = "com.ninebotsign.lsp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 330
-        versionName = "3.2"
+        versionCode = 400
+        versionName = "4.0"
 
         // 模块只有一张 dex 才稳（Vector 装载与旧 build.ps1 的硬约束一致）
         multiDexEnabled = false

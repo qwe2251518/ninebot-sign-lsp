@@ -58,12 +58,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowInsetsControllerCompat
 import android.content.res.Configuration
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.DpSize
@@ -110,6 +121,11 @@ import java.net.URL
 
 class SettingsActivity : ComponentActivity() {
 
+    /** 当前版本号：一律从 PackageInfo 读，避免写死（例如 4.0/400）。 */
+    private val VER: String by lazy {
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName ?: "4.0" }.getOrDefault("4.0")
+    }
+
     companion object {
         // ConfProvider.java 直接引用这两个常量，必须保持同样的静态字段名
         @JvmField
@@ -119,7 +135,6 @@ class SettingsActivity : ComponentActivity() {
         val VEHICLE_SRC = "vehicle-src.png"
 
         private const val NINEBOT_DIR = "/sdcard/Android/data/cn.ninebot.ninebot/files"
-        private const val VER = "3.2"
         private const val REPO = "https://github.com/qwe2251518/ninebot-sign-lsp"
         private const val HOME = "https://www.coolapk.com/u/3345275"
         private const val REQ_PICK = 1001
@@ -142,7 +157,7 @@ class SettingsActivity : ComponentActivity() {
     private var confStatus by mutableStateOf("")
     private var confWarn by mutableStateOf(false)
     private var updTitle by mutableStateOf("检测更新")
-    private var updSummary by mutableStateOf("从 GitHub 拉取最新版本（" + VER + "）")
+    private var updSummary by mutableStateOf("从 GitHub 拉取最新版本（版本号读取中）")
     private var busy by mutableStateOf(false)
 
     private var pendingReq = 0
@@ -493,12 +508,6 @@ class SettingsActivity : ComponentActivity() {
                         summary = "把界面上的服务有效期日期换掉",
                     )
                     SwitchPreference(
-                        checked = autoCheck,
-                        onCheckedChange = { autoCheck = it; save(true) },
-                        title = "自动检测新版本",
-                        summary = "进九号时顺便查一次 GitHub 是否有新版",
-                    )
-                    SwitchPreference(
                         checked = apiLog,
                         onCheckedChange = { apiLog = it; save(true) },
                         title = "详细日志",
@@ -535,98 +544,195 @@ class SettingsActivity : ComponentActivity() {
             }.getOrDefault("v" + VER)
         }
         val scrollBehavior = MiuixScrollBehavior()
+        val listState = rememberLazyListState()
+        var logoHeight by remember { mutableStateOf(0.dp) }
+        val density = LocalDensity.current
+        // 官方 AboutPage 的进度算法：以图标区高度为基准，滚过一个图标高度即完全淡出
+        val logoHeightPx = with(density) { logoHeight.toPx() }
+        val scrollProgress by remember(listState, logoHeightPx) {
+            derivedStateOf {
+                if (listState.firstVisibleItemIndex > 0) {
+                    1f
+                } else {
+                    val denom = if (logoHeightPx > 1f) logoHeightPx else {
+                        val sp = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "aboutSpacer" }
+                        (sp?.size ?: 0).toFloat()
+                    }
+                    if (denom > 1f) {
+                        (listState.firstVisibleItemScrollOffset.toFloat() / denom).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                }
+            }
+        }
+        val smallTitleAlpha by animateFloatAsState(
+            targetValue = if (scrollProgress >= 0.45f) 1f else 0f,
+            animationSpec = tween(durationMillis = 200),
+            label = "aboutSmallTitle",
+        )
         Box(
             Modifier
                 .fillMaxSize()
                 .background(MiuixTheme.colorScheme.surface)
                 .recordBackdrop(backdrop),
         ) {
-            BgEffectBackground(dynamicBackground = true, modifier = Modifier.fillMaxSize()) {}
-        Scaffold(
-            containerColor = Color.Transparent,
-            topBar = {
-                BlurredBar(backdrop = backdrop) {
-                    TopAppBar(
-                        title = "关于",
-                        subtitle = versionText,
-                        color = barColor(backdrop),
-                        scrollBehavior = scrollBehavior,
+            // 固定层一：渐变背景，随滚动淡出（API<33 走官方 shaderSupported 降级）
+            BgEffectBackground(
+                dynamicBackground = true,
+                modifier = Modifier.fillMaxSize(),
+                alpha = { 1f - scrollProgress },
+            ) {}
+            // 固定层二：图标 + 应用名 + 版本，位置固定不动，只原地淡出
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(top = 40.dp)
+                    .onGloballyPositioned { logoHeight = with(density) { it.size.height.toDp() } },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier
+                        .size(88.dp)
+                        .graphicsLayer {
+                            val p = ((scrollProgress - 0.35f) / 0.15f).coerceIn(0f, 1f)
+                            alpha = 1 - p
+                            scaleX = 1 - p * 0.05f
+                            scaleY = 1 - p * 0.05f
+                        }
+                        .squircleSurface(MiuixTheme.colorScheme.surfaceContainer, cornerRadius = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ComposeImage(
+                        painter = painterResource(id = R.mipmap.ic_launcher),
+                        contentDescription = null,
+                        modifier = Modifier.size(74.dp),
                     )
                 }
-            },
-        ) { inner ->
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection)
-                    .padding(horizontal = 12.dp),
-                contentPadding = PaddingValues(
-                        top = inner.calculateTopPadding(),
+                Text(
+                    text = "九号自动签到",
+                    fontSize = 35.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = 5.dp)
+                        .graphicsLayer {
+                            val p = ((scrollProgress - 0.20f) / 0.15f).coerceIn(0f, 1f)
+                            alpha = 1 - p
+                            scaleX = 1 - p * 0.05f
+                            scaleY = 1 - p * 0.05f
+                        },
+                )
+                Text(
+                    text = versionText,
+                    fontSize = 14.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = 1 - ((scrollProgress - 0.10f) / 0.15f).coerceIn(0f, 1f)
+                    },
+                )
+            }
+            // 滚动层：盖在固定层上面，第一项是透明 spacer，卡片从图标下方开始
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0),
+                topBar = {
+                    BlurredBar(backdrop = backdrop) {
+                        TopAppBar(
+                            title = "关于",
+                            color = barColor(backdrop),
+                            // 展开态的大标题交给固定层显示，这里让它透明；滚动到 45% 后才淡入收起态小标题
+                            largeTitleColor = Color.Transparent,
+                            titleColor = MiuixTheme.colorScheme.onSurface.copy(alpha = smallTitleAlpha),
+                            scrollBehavior = scrollBehavior,
+                        )
+                    }
+                },
+            ) { inner ->
+                val topPad = inner.calculateTopPadding()
+                val spacerRaw = logoHeight + 24.dp - topPad
+                val spacerHeight = if (spacerRaw < 140.dp) 140.dp else spacerRaw
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection)
+                        .padding(horizontal = 12.dp),
+                    contentPadding = PaddingValues(
+                        top = topPad,
                         bottom = GlassNavigationBarDefaults.Height + 32.dp,
                     ),
-            ) {
-                item {
-                    Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
-                        ArrowPreference(
-                            title = "检测更新",
-                            summary = updSummary,
-                            startAction = { PrefIcon(MiuixIcons.Symbol.Update, "检测更新") },
-                            onClick = { checkUpdateNow() },
-                        )
+                ) {
+                    item(key = "aboutSpacer") {
+                        Spacer(Modifier.height(spacerHeight))
                     }
-                }
-                item {
-                    Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
-                        ArrowPreference(
-                            title = "项目主页",
-                            summary = REPO,
-                            startAction = { PrefIcon(MiuixIcons.Symbol.Link, "项目主页") },
-                            onClick = { openUrl(REPO) },
-                        )
-                        ArrowPreference(
-                            title = "酷安主页",
-                            summary = HOME,
-                            startAction = { PrefIcon(MiuixIcons.Symbol.Community, "酷安主页") },
-                            onClick = { openUrl(HOME) },
-                        )
+                    item {
+                        Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
+                            ArrowPreference(
+                                title = "检测更新",
+                                summary = updSummary,
+                                startAction = { PrefIcon(MiuixIcons.Symbol.Update, "检测更新") },
+                                onClick = { checkUpdateNow() },
+                            )
+                            SwitchPreference(
+                                checked = autoCheck,
+                                onCheckedChange = { autoCheck = it; save(true) },
+                                title = "自动检测新版本",
+                                summary = "进九号时顺便查一次 GitHub 是否有新版",
+                            )
+                        }
                     }
-                }
-                item {
-                    Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
-                        ArrowPreference(
-                            title = "开源许可",
-                            summary = "Miuix · KernelSU-Style-UI-Kit · 本项目（GPL-3.0）",
-                            modifier = Modifier.navTransitionSource(
-                                route = Route.License,
-                                containerColor = MiuixTheme.colorScheme.surfaceContainer,
-                                sourceKey = "license",
-                            ),
-                            startAction = { PrefIcon(MiuixIcons.Symbol.Document, "开源许可") },
-                            onClick = onOpenLicense,
-                        )
-                        ArrowPreference(
-                            title = "Third Party Licenses",
-                            summary = "Miuix(Apache-2.0) · KernelSU-Style-UI-Kit(GPL-3.0)",
-                            startAction = { PrefIcon(MiuixIcons.Symbol.ListView, "Third Party Licenses") },
-                            onClick = onOpenLicense,
-                        )
+                    item {
+                        Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
+                            ArrowPreference(
+                                title = "项目主页",
+                                summary = REPO,
+                                startAction = { PrefIcon(MiuixIcons.Symbol.Link, "项目主页") },
+                                onClick = { openUrl(REPO) },
+                            )
+                            ArrowPreference(
+                                title = "酷安主页",
+                                summary = HOME,
+                                startAction = { PrefIcon(MiuixIcons.Symbol.Community, "酷安主页") },
+                                onClick = { openUrl(HOME) },
+                            )
+                        }
                     }
-                }
-                item {
-                    Card(Modifier.padding(vertical = 12.dp).fillMaxWidth()) {
-                        ArrowPreference(
-                            title = "清空所有配置",
-                            summary = "只清本模块的设置，九号那边下次启动会覆盖 conf",
-                            startAction = { PrefIcon(MiuixIcons.Symbol.Delete, "清空所有配置") },
-                            onClick = { clearAll() },
-                        )
+                    item {
+                        Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
+                            ArrowPreference(
+                                title = "开源许可",
+                                summary = "Miuix · KernelSU-Style-UI-Kit · 本项目（GPL-3.0）",
+                                modifier = Modifier.navTransitionSource(
+                                    route = Route.License,
+                                    containerColor = MiuixTheme.colorScheme.surfaceContainer,
+                                    sourceKey = "license",
+                                ),
+                                startAction = { PrefIcon(MiuixIcons.Symbol.Document, "开源许可") },
+                                onClick = onOpenLicense,
+                            )
+                            ArrowPreference(
+                                title = "Third Party Licenses",
+                                summary = "Miuix(Apache-2.0) · KernelSU-Style-UI-Kit(GPL-3.0)",
+                                startAction = { PrefIcon(MiuixIcons.Symbol.ListView, "Third Party Licenses") },
+                                onClick = onOpenLicense,
+                            )
+                        }
+                    }
+                    item {
+                        Card(Modifier.padding(vertical = 12.dp).fillMaxWidth()) {
+                            ArrowPreference(
+                                title = "清空所有配置",
+                                summary = "只清本模块的设置，九号那边下次启动会覆盖 conf",
+                                startAction = { PrefIcon(MiuixIcons.Symbol.Delete, "清空所有配置") },
+                                onClick = { clearAll() },
+                            )
+                        }
                     }
                 }
             }
         }
-        }
     }
-
 
     @Composable
     private fun LicenseScreen(backdrop: LayerBackdrop?, onBack: () -> Unit) {
