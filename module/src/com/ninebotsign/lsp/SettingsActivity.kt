@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image as ComposeImage
 import android.content.Context
@@ -84,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import com.ninebotsign.lsp.ui.BlurredBar
 import com.ninebotsign.lsp.ui.rememberBlurBackdrop
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -164,6 +167,7 @@ class SettingsActivity : ComponentActivity() {
 
     // ---- 界面状态 ----
     private var signOn by mutableStateOf(true)
+    private var autoShare by mutableStateOf(false)
     private var shareMode by mutableStateOf("wx")
     private var postId by mutableStateOf("22716571")
     private var vehOn by mutableStateOf(false)
@@ -418,6 +422,7 @@ class SettingsActivity : ComponentActivity() {
     SideEffect { onBackdropReady(backdrop) }
         var showEditPostId by remember { mutableStateOf(false) }
         var editPostId by remember { mutableStateOf(postId) }
+        val dividerColor = MiuixTheme.colorScheme.dividerLine
         SettingsPage(title = "签到", backdrop = backdrop) {
             item {
                 Card(Modifier.padding(top = 12.dp)) {
@@ -427,24 +432,47 @@ class SettingsActivity : ComponentActivity() {
                         title = "自动签到",
                         summary = "打开九号时自动把当天的签到领掉",
                     )
-                    RadioButtonPreference(
-                        title = "转发到微信（原版）",
-                        selected = shareMode == "wx",
-                        onClick = { pickShareMode("wx") },
-                        summary = "签到后分享到微信，走原来的分享面板",
+                    SwitchPreference(
+                        checked = autoShare,
+                        onCheckedChange = { autoShare = it; save(true) },
+                        title = "自动分享",
+                        summary = "签到后自动完成分享任务、领 N币",
                     )
-                    RadioButtonPreference(
-                        title = "点「更多」",
-                        selected = shareMode == "more",
-                        onClick = { pickShareMode("more") },
-                        summary = "在分享面板里点一下「更多」，点开就算分享",
-                    )
-                    RadioButtonPreference(
-                        title = "后台静默分享（不占屏）",
-                        selected = shareMode == "bg",
-                        onClick = { pickShareMode("bg") },
-                        summary = "直接重放上次的分享请求，不弹任何界面",
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                drawLine(
+                                    color = dividerColor,
+                                    start = Offset(18.dp.toPx(), 4.dp.toPx()),
+                                    end = Offset(18.dp.toPx(), size.height - 4.dp.toPx()),
+                                    strokeWidth = 2.dp.toPx(),
+                                )
+                            }
+                            .padding(start = 28.dp),
+                    ) {
+                            RadioButtonPreference(
+                                title = "转发到微信（原版）",
+                                selected = shareMode == "wx",
+                                onClick = { pickShareMode("wx") },
+                                summary = "签到后分享到微信，走原来的分享面板",
+                                enabled = autoShare,
+                            )
+                            RadioButtonPreference(
+                                title = "点「更多」",
+                                selected = shareMode == "more",
+                                onClick = { pickShareMode("more") },
+                                summary = "在分享面板里点一下「更多」，点开就算分享",
+                                enabled = autoShare,
+                            )
+                            RadioButtonPreference(
+                                title = "后台静默分享（不占屏）",
+                                selected = shareMode == "bg",
+                                onClick = { pickShareMode("bg") },
+                                summary = "直接重放上次的分享请求，不弹任何界面",
+                                enabled = autoShare,
+                            )
+                    }
                     ArrowPreference(
                         title = "自定义帖子 ID",
                         summary = if (postId.isBlank()) "默认 22716571" else postId,
@@ -614,17 +642,16 @@ class SettingsActivity : ComponentActivity() {
                         checked = fakeExpiry,
                         onCheckedChange = { fakeExpiry = it; save(true) },
                         title = "有效期显示为 9999.12.31",
-                        summary = "把界面上的服务有效期日期换掉",
                     )
                     SwitchPreference(
                         checked = apiLog,
                         onCheckedChange = { apiLog = it; save(true) },
                         title = "详细日志",
-                        summary = "把接口请求、车控表等写进 ninebot-sign.log",
                     )
                     ArrowPreference(
-                        title = "配置通道",
+                        title = "配置通道（必须给权限）",
                         summary = confStatus,
+                        titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.error),
                         onClick = { openAllFilesPage() },
                     )
                 }
@@ -813,7 +840,6 @@ class SettingsActivity : ComponentActivity() {
                         GlassCard(Modifier.padding(top = 12.dp).fillMaxWidth()) {
                             ArrowPreference(
                                 title = "引用",
-                                summary = "Miuix · KernelSU-Style-UI-Kit · 本项目（GPL-3.0）",
                                 startAction = { PrefIcon(MiuixIcons.Symbol.Document, "引用") },
                                 onClick = onOpenLicense,
                             )
@@ -909,6 +935,7 @@ class SettingsActivity : ComponentActivity() {
             p.getString("autoShare", "0") == "1" -> "more"
             else -> "wx"
         }
+        autoShare = p.getString("autoShare", "0") == "1"
         postId = p.getString("postId", "22716571") ?: "22716571"
         fakeExpiry = p.getString("fakeExpiry", "0") == "1"
         apiLog = p.getString("apiLog", "0") == "1"
@@ -933,8 +960,8 @@ class SettingsActivity : ComponentActivity() {
         m["bgImagePath"] = sp().getString("bgImagePath", "") ?: ""
         m["vnitro"] = sp().getString("vnitro", "") ?: ""
         m["shareMode"] = shareMode
-        m["autoShare"] = if (shareMode == "bg") "0" else "1"
-        m["shareBg"] = if (shareMode == "bg") "1" else "0"
+        m["autoShare"] = if (autoShare) "1" else "0"
+        m["shareBg"] = if (autoShare && shareMode == "bg") "1" else "0"
         m["fakeShare"] = sp().getString("fakeShare", "0") ?: "0"
         m["postId"] = if (postId.trim().isEmpty()) "22716571" else postId.trim()
         m["fakeExpiry"] = if (fakeExpiry) "1" else "0"

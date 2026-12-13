@@ -5769,6 +5769,10 @@ static volatile boolean flowStarted;
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
             public void run() {
                 try {
+                    if (!autoShareOn()) {
+                        vlog("自动分享：开关已关闭，跳过");
+                        return;
+                    }
                     String sm = shareMode();
                     if (sm.length() == 0) {
                         vlog("自动分享：没选分享方式，跳过");
