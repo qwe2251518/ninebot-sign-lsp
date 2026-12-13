@@ -46,6 +46,16 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
+import java.security.MessageDigest
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -122,7 +132,6 @@ import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
-import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -190,6 +199,20 @@ class SettingsActivity : ComponentActivity() {
     private var updTag by mutableStateOf<String?>(null)
     private var updPage by mutableStateOf<String?>(null)
     private var updSize by mutableStateOf(0L)
+    private var updApk by mutableStateOf<String?>(null)
+    private var updDigest by mutableStateOf<String?>(null)
+    private var updErr by mutableStateOf<String?>(null)
+    private var updChecked by mutableStateOf(false)
+    private var dlState by mutableStateOf(0)
+    private var dlPct by mutableStateOf(0)
+    private var dlErr by mutableStateOf("")
+    private var dlId: Long = -1L
+    private var dlTag: String = ""
+    private var dlFails = 0
+    private var lastBytes: Long = -1L
+    private var lastTick: Long = 0L
+    private var pendingInstall = false
+    private val SIG_SHA = "79189f4f7babff3823fbec16b42c985f3527cba85036d3b825c699f42692a00b"
 
     private var pendingReq = 0
 
@@ -216,6 +239,8 @@ class SettingsActivity : ComponentActivity() {
         updSummary = "从 GitHub 拉取最新版本（当前 v" + modTag + "）"
         load()
         updateConfStatus()
+        ContextCompat.registerReceiver(this, dlReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED)
+        resumeDl()
         setContent {
             val controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.System) }
             MiuixTheme(controller = controller) {
@@ -227,6 +252,8 @@ class SettingsActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updateConfStatus()
+        if (pendingInstall && canInstall()) { pendingInstall = false; installApk() }
+        resumeDl()
         if ("1" == sp().getString("ui", "")) pushConfAsync()
     }
 
@@ -1284,22 +1311,38 @@ class SettingsActivity : ComponentActivity() {
                 if (err != null) {
                     updTag = null
                     updPage = null
-                    updSummary = "检查失败：" + err + "，点此重试"
+                    updApk = null
+                    updDigest = null
+                    updErr = err
+                    updChecked = false
+                    refreshUpdSummary()
                 } else if (v == null) {
                     updTag = null
                     updPage = null
-                    updSummary = "已是最新版本（v" + modTag + "）"
+                    updApk = null
+                    updDigest = null
+                    updErr = null
+                    updChecked = true
+                    refreshUpdSummary()
                 } else {
                     updTag = v.tag
                     updPage = v.page
                     updSize = v.size
-                    updSummary = "发现 v" + v.tag + "（" + fmtSize(v.size) + "），点此打开下载页"
+                    updApk = v.apk
+                    updDigest = v.digest
+                    updErr = null
+                    updChecked = false
+                    if (dlState != 1) {
+                        dlState = 0
+                        dlFails = 0
+                    }
+                    refreshUpdSummary()
                 }
             }
         }.start()
     }
 
-    private data class Upd(val tag: String, val page: String, val size: Long)
+    private data class Upd(val tag: String, val page: String, val size: Long, val apk: String?, val digest: String?)
 
     private fun checkUpdate(): Upd? {
         val c = URL("https://api.github.com/repos/qwe2251518/ninebot-sign-lsp/releases/latest")
@@ -1318,17 +1361,21 @@ class SettingsActivity : ComponentActivity() {
         if (tag.isEmpty() || page.isEmpty()) throw RuntimeException("no release page")
         if (!isNewerTag(tag)) return null
         var size = 0L
+        var apk: String? = null
+        var digest: String? = null
         val assets = o.optJSONArray("assets")
         if (assets != null) {
             for (i in 0 until assets.length()) {
                 val a = assets.optJSONObject(i) ?: continue
                 if (a.optString("name", "").endsWith(".apk")) {
                     size = a.optLong("size", 0L)
+                    apk = a.optString("browser_download_url", "").ifEmpty { null }
+                    digest = a.optString("digest", "").ifEmpty { null }
                     break
                 }
             }
         }
-        return Upd(tag, page, size)
+        return Upd(tag, page, size, apk, digest)
     }
 
     private fun isNewerTag(tag: String): Boolean {
@@ -1373,10 +1420,255 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(dlReceiver) }
+        Handler(Looper.getMainLooper()).removeCallbacks(dlPoll)
+        super.onDestroy()
+    }
+
+    private val dlReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            if (i == null || i.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val id = i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (id != -1L && id == dlId) onDlQuery()
+        }
+    }
+
+    private val dlPoll = object : Runnable {
+        override fun run() {
+            if (dlState != 1) return
+            onDlQuery()
+            if (dlState == 1) Handler(Looper.getMainLooper()).postDelayed(this, 400L)
+        }
+    }
+
+    private fun canInstall(): Boolean =
+        Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()
+
+    private fun dlFile(tag: String): File =
+        File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "ninebot-sign-lsp-" + tag + ".apk")
+
+    private fun refreshUpdSummary() {
+        updSummary = when (dlState) {
+            1 -> "正在下载 " + dlPct + "%"
+            2 -> "下载完成，点此安装 v" + dlTag
+            3 -> "下载失败：" + dlErr + if (dlFails >= 2) "，点此打开下载页" else "，点此重试"
+            else -> if (updTag != null) "发现 v" + updTag + "（" + fmtSize(updSize) + "），点此下载"
+            else if (updErr != null) "检查失败：" + updErr + "，点此重试"
+            else if (updChecked) "已是最新版本（v" + modTag + "）"
+            else "从 GitHub 拉取最新版本（当前 v" + modTag + "）"
+        }
+    }
+
+    private fun resumeDl() {
+        if (dlId < 0) {
+            val id = sp().getLong("dlId", -1L)
+            if (id > 0) {
+                dlId = id
+                dlTag = sp().getString("dlTag", "") ?: ""
+            }
+        }
+        if (dlId > 0) onDlQuery()
+    }
+
+    private fun onDlQuery() {
+        val id = dlId
+        if (id < 0) return
+        val dm = getSystemService(DownloadManager::class.java) ?: return
+        val c = runCatching { dm.query(DownloadManager.Query().setFilterById(id)) }.getOrNull()
+        if (c == null || !c.moveToFirst()) {
+            if (c != null) c.close()
+            failDl("下载记录已丢失")
+            return
+        }
+        val st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+        val reason = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+        val so = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+        var tot = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+        c.close()
+        if (tot <= 0) tot = runCatching { dlFile(dlTag).length() }.getOrDefault(0L)
+        when (st) {
+            DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING -> {
+                val now = System.currentTimeMillis()
+                if (so != lastBytes) {
+                    lastBytes = so
+                    lastTick = now
+                } else if (lastTick > 0 && now - lastTick > 30000L) {
+                    runCatching { dm.remove(id) }
+                    failDl("下载卡住，已取消")
+                    return
+                }
+                dlState = 1
+                dlPct = if (tot > 0) ((so * 100L) / tot).toInt() else 0
+                refreshUpdSummary()
+            }
+            DownloadManager.STATUS_SUCCESSFUL -> finishDl()
+            DownloadManager.STATUS_FAILED -> failDl(dlReason(reason))
+        }
+    }
+
+    private fun dlReason(r: Int): String = when (r) {
+        DownloadManager.ERROR_CANNOT_RESUME -> "无法续传"
+        DownloadManager.ERROR_DEVICE_NOT_FOUND -> "存储不可用"
+        DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "文件已存在"
+        DownloadManager.ERROR_FILE_ERROR -> "文件读写错误"
+        DownloadManager.ERROR_HTTP_DATA_ERROR -> "网络数据错误（可能被中断）"
+        DownloadManager.ERROR_INSUFFICIENT_SPACE -> "空间不足"
+        DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "重定向过多"
+        DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "服务器返回异常"
+        DownloadManager.ERROR_UNKNOWN -> "未知错误"
+        else -> "错误码 " + r
+    }
+
+    private fun startDl() {
+        val url = updApk
+        val tag = updTag
+        if (url.isNullOrEmpty() || tag.isNullOrEmpty()) {
+            val pg = updPage
+            if (pg != null) openUrl(pg) else checkUpdateNow()
+            return
+        }
+        val dm = getSystemService(DownloadManager::class.java)
+        if (dm == null) {
+            failDl("没有下载管理器")
+            return
+        }
+        val req = DownloadManager.Request(Uri.parse(url))
+            .setTitle("九号自动签到 v" + tag)
+            .setDescription("正在下载更新包")
+            .setMimeType("application/vnd.android.package-archive")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "ninebot-sign-lsp-" + tag + ".apk")
+            .addRequestHeader("User-Agent", "ninebot-sign-lsp")
+        val id = runCatching { dm.enqueue(req) }.getOrNull()
+        if (id == null) {
+            failDl("无法启动下载")
+            return
+        }
+        dlTag = tag
+        dlId = id
+        dlState = 1
+        dlPct = 0
+        dlErr = ""
+        lastBytes = -1L
+        lastTick = System.currentTimeMillis()
+        sp().edit().putLong("dlId", id).putString("dlTag", tag).apply()
+        refreshUpdSummary()
+        Handler(Looper.getMainLooper()).post(dlPoll)
+    }
+
+    private fun failDl(msg: String) {
+        dlState = 3
+        dlErr = msg
+        dlFails++
+        dlPct = 0
+        refreshUpdSummary()
+    }
+
+    private fun finishDl() {
+        val f = dlFile(dlTag)
+        val bad = verifyApk(f)
+        if (bad != null) {
+            runCatching { f.delete() }
+            sp().edit().remove("dlId").apply()
+            dlId = -1L
+            failDl(bad)
+            return
+        }
+        dlState = 2
+        dlPct = 100
+        refreshUpdSummary()
+    }
+
+    private fun sha256Bytes(b: ByteArray): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update(b)
+        val out = md.digest()
+        val sb = StringBuilder(out.size * 2)
+        for (x in out) sb.append(String.format(java.util.Locale.US, "%02x", x))
+        return sb.toString()
+    }
+
+    private fun sha256File(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { ins ->
+            val buf = ByteArray(8192)
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        val out = md.digest()
+        val sb = StringBuilder(out.size * 2)
+        for (x in out) sb.append(String.format(java.util.Locale.US, "%02x", x))
+        return sb.toString()
+    }
+
+    private fun verifyApk(f: File): String? {
+        if (!f.exists() || f.length() == 0L) return "文件不存在"
+        if (updSize > 0 && f.length() != updSize) return "大小不符，已删除重下"
+        val dg = updDigest
+        if (!dg.isNullOrEmpty()) {
+            val want = dg.removePrefix("sha256:").lowercase()
+            if (want != sha256File(f)) return "摘要不符，已删除重下"
+        }
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val pi = runCatching { packageManager.getPackageArchiveInfo(f.absolutePath, flags) }.getOrNull() ?: return "读不出包信息"
+        val cert = if (Build.VERSION.SDK_INT >= 28) {
+            val si = pi.signingInfo ?: return "读不出签名"
+            si.apkContentsSigners?.firstOrNull() ?: return "读不出签名"
+        } else {
+            @Suppress("DEPRECATION")
+            pi.signatures?.firstOrNull() ?: return "读不出签名"
+        }
+        if (!sha256Bytes(cert.toByteArray()).equals(SIG_SHA, true)) return "签名不一致，已阻止安装"
+        return null
+    }
+
+    private fun installApk() {
+        val f = dlFile(dlTag)
+        if (!f.exists()) {
+            dlState = 0
+            refreshUpdSummary()
+            return
+        }
+        if (!canInstall()) {
+            pendingInstall = true
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName)))
+            }.onFailure { toast("打不开「允许安装未知应用」页面") }
+            return
+        }
+        val uri = runCatching { FileProvider.getUriForFile(this, "com.ninebotsign.lsp.fileprovider", f) }.getOrNull()
+        if (uri == null) {
+            toast("生成安装链接失败")
+            return
+        }
+        val i = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { startActivity(i) }.onFailure { toast("没有可用的安装器") }
+    }
+
     private fun onUpdClick() {
         if (busy) return
-        val p = updPage
-        if (p != null) openUrl(p) else checkUpdateNow()
+        when (dlState) {
+            1 -> { toast("正在下载 " + dlPct + "%"); return }
+            2 -> { installApk(); return }
+            3 -> {
+                if (dlFails >= 2) {
+                    val p = updPage
+                    if (p != null) openUrl(p) else checkUpdateNow()
+                } else startDl()
+                return
+            }
+        }
+        if (updTag == null) {
+            checkUpdateNow()
+            return
+        }
+        startDl()
     }
 
     private fun fmtSize(b: Long): String {
