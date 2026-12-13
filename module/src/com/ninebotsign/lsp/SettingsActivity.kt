@@ -55,9 +55,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.animation.core.animateFloatAsState
@@ -83,6 +84,8 @@ import com.ninebotsign.lsp.ui.BlurredBar
 import com.ninebotsign.lsp.ui.rememberBlurBackdrop
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -94,6 +97,7 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Image
 import top.yukonga.miuix.kmp.icon.symbol.Info
@@ -216,45 +220,45 @@ class SettingsActivity : ComponentActivity() {
     @Composable
     private fun NavScreen() {
         var sheetOpen by remember { mutableStateOf(false) }
-        val backdrop = rememberBlurBackdrop(enableBlur = true)
         val backStack = remember { navBackStackOf(Route.Sign) }
-        // 每次从二级页返回后重建 NavDisplay，避免 Expansion 的页面层残留
-        var navEpoch by remember { mutableStateOf(0) }
+        val backdrops = remember { mutableStateMapOf<Route, LayerBackdrop?>() }
+        // 转场动画交给 NavDisplay 自己 settle（pop 自带退场），不再重建整棵树
         val current = backStack.lastOrNull()
         val currentTab = backStack.lastOrNull { r -> tabs.any { it.route == r } } ?: Route.Sign
         val selected = tabs.indexOfFirst { it.route == currentTab }.coerceAtLeast(0)
-        // 底栏常驻（含二级页），切页时靠 navEpoch 重建 NavDisplay 清掉转场层
+        // 底栏常驻（含二级页）
         val showNavBar = true
+        val navBackdrop = backStack.lastOrNull()?.let { backdrops[it] }
 
         Box(Modifier.fillMaxSize()) {
-            key(navEpoch) {
             NavDisplay(
                 backStack = backStack,
                 modifier = Modifier.fillMaxSize(),
                 onBack = {
-                    if (backStack.size > 1) {
-                        while (backStack.size > 1) backStack.removeLastOrNull()
-                        navEpoch++
-                    } else {
-                        finish()
-                    }
+                    android.util.Log.d("NAVDBG", "onBack before: stack=" + backStack.toList() + " size=" + backStack.size)
+                    if (backStack.size > 1) backStack.removeLastOrNull() else finish()
+                    android.util.Log.d("NAVDBG", "onBack after: stack=" + backStack.toList() + " size=" + backStack.size)
                 },
                 transition = NavTransitions.None,
                 effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius(), backdropColor = MiuixTheme.colorScheme.surface),
             ) {
-                entry<Route.Sign> { SignScreen(backdrop, onSheetOpen = { sheetOpen = it }) }
-                entry<Route.Look> { LookScreen(backdrop, onSheetOpen = { sheetOpen = it }) }
-                entry<Route.Lab> { LabScreen(backdrop) }
+                entry<Route.Sign> { SignScreen(onSheetOpen = { sheetOpen = it }, onBackdropReady = { backdrops[Route.Sign] = it }) }
+                entry<Route.Look> { LookScreen(onSheetOpen = { sheetOpen = it }, onBackdropReady = { backdrops[Route.Look] = it }) }
+                entry<Route.Lab> { LabScreen(onBackdropReady = { backdrops[Route.Lab] = it }) }
                 entry<Route.About> {
-                    AboutScreen(backdrop, onOpenLicense = { backStack.add(Route.License) })
-                }
-                entry<Route.License>(transition = NavTransitions.Expansion) {
-                    LicenseScreen(backdrop, onBack = {
-                        while (backStack.size > 1) backStack.removeLastOrNull()
-                        navEpoch++
+                    AboutScreen(onBackdropReady = { backdrops[Route.About] = it }, onOpenLicense = {
+                        android.util.Log.d("NAVDBG", "onOpenLicense before: stack=" + backStack.toList() + " size=" + backStack.size)
+                        backStack.add(Route.License)
+                        android.util.Log.d("NAVDBG", "onOpenLicense after: stack=" + backStack.toList() + " size=" + backStack.size)
                     })
                 }
-            }
+                entry<Route.License>(transition = NavTransitions.MiuixDefault) {
+                    LicenseScreen(onBackdropReady = { backdrops[Route.License] = it }, onBack = {
+                        android.util.Log.d("NAVDBG", "licenseBack before: stack=" + backStack.toList() + " size=" + backStack.size)
+                        backStack.removeLastOrNull()
+                        android.util.Log.d("NAVDBG", "licenseBack after: stack=" + backStack.toList() + " size=" + backStack.size)
+                    })
+                }
             }
 
             if (showNavBar && !sheetOpen) {
@@ -264,13 +268,12 @@ class SettingsActivity : ComponentActivity() {
                     onSelect = { idx ->
                         val target = tabs[idx].route
                         if (target != current) {
-                            // 只在栈里留主页面，避免残留的二级页（Expansion 转场）被一起清掉后留下脏内容
+                            // 清到栈底再换根页面；页签切换 transition=None，不需要清转场层
                             while (backStack.size > 1) backStack.removeLastOrNull()
                             if (backStack.isEmpty()) backStack.add(target) else backStack[0] = target
-                            navEpoch++
                         }
                     },
-                    backdrop = backdrop,
+                    backdrop = navBackdrop,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
                 )
             }
@@ -313,7 +316,12 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun SignScreen(backdrop: LayerBackdrop?, onSheetOpen: (Boolean) -> Unit = {}) {
+    private fun SignScreen(
+    onSheetOpen: (Boolean) -> Unit = {},
+    onBackdropReady: (LayerBackdrop?) -> Unit = {},
+) {
+    val backdrop = rememberBlurBackdrop(enableBlur = true)
+    SideEffect { onBackdropReady(backdrop) }
         var showEditPostId by remember { mutableStateOf(false) }
         var editPostId by remember { mutableStateOf(postId) }
         SettingsPage(title = "签到", backdrop = backdrop) {
@@ -410,7 +418,12 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun LookScreen(backdrop: LayerBackdrop?, onSheetOpen: (Boolean) -> Unit = {}) {
+    private fun LookScreen(
+    onSheetOpen: (Boolean) -> Unit = {},
+    onBackdropReady: (LayerBackdrop?) -> Unit = {},
+) {
+    val backdrop = rememberBlurBackdrop(enableBlur = true)
+    SideEffect { onBackdropReady(backdrop) }
         var showEditVehPath by remember { mutableStateOf(false) }
         var editVehPath by remember { mutableStateOf(vehPath) }
         SettingsPage(title = "外观", backdrop = backdrop) {
@@ -497,7 +510,9 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun LabScreen(backdrop: LayerBackdrop?) {
+    private fun LabScreen(onBackdropReady: (LayerBackdrop?) -> Unit = {}) {
+    val backdrop = rememberBlurBackdrop(enableBlur = true)
+    SideEffect { onBackdropReady(backdrop) }
         SettingsPage(title = "实验", backdrop = backdrop) {
             item {
                 Card(Modifier.padding(top = 12.dp)) {
@@ -534,7 +549,12 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun AboutScreen(backdrop: LayerBackdrop?, onOpenLicense: () -> Unit) {
+    private fun AboutScreen(
+    onBackdropReady: (LayerBackdrop?) -> Unit = {},
+    onOpenLicense: () -> Unit,
+) {
+    val backdrop = rememberBlurBackdrop(enableBlur = true)
+    SideEffect { onBackdropReady(backdrop) }
         val ctx = LocalContext.current
         val versionText = remember(ctx) {
             runCatching {
@@ -678,7 +698,6 @@ class SettingsActivity : ComponentActivity() {
                                 checked = autoCheck,
                                 onCheckedChange = { autoCheck = it; save(true) },
                                 title = "自动检测新版本",
-                                summary = "进九号时顺便查一次 GitHub 是否有新版",
                             )
                         }
                     }
@@ -686,13 +705,11 @@ class SettingsActivity : ComponentActivity() {
                         Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
                             ArrowPreference(
                                 title = "项目主页",
-                                summary = REPO,
                                 startAction = { PrefIcon(MiuixIcons.Symbol.Link, "项目主页") },
                                 onClick = { openUrl(REPO) },
                             )
                             ArrowPreference(
                                 title = "酷安主页",
-                                summary = HOME,
                                 startAction = { PrefIcon(MiuixIcons.Symbol.Community, "酷安主页") },
                                 onClick = { openUrl(HOME) },
                             )
@@ -701,20 +718,9 @@ class SettingsActivity : ComponentActivity() {
                     item {
                         Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
                             ArrowPreference(
-                                title = "开源许可",
+                                title = "引用",
                                 summary = "Miuix · KernelSU-Style-UI-Kit · 本项目（GPL-3.0）",
-                                modifier = Modifier.navTransitionSource(
-                                    route = Route.License,
-                                    containerColor = MiuixTheme.colorScheme.surfaceContainer,
-                                    sourceKey = "license",
-                                ),
-                                startAction = { PrefIcon(MiuixIcons.Symbol.Document, "开源许可") },
-                                onClick = onOpenLicense,
-                            )
-                            ArrowPreference(
-                                title = "Third Party Licenses",
-                                summary = "Miuix(Apache-2.0) · KernelSU-Style-UI-Kit(GPL-3.0)",
-                                startAction = { PrefIcon(MiuixIcons.Symbol.ListView, "Third Party Licenses") },
+                                startAction = { PrefIcon(MiuixIcons.Symbol.Document, "引用") },
                                 onClick = onOpenLicense,
                             )
                         }
@@ -723,7 +729,6 @@ class SettingsActivity : ComponentActivity() {
                         Card(Modifier.padding(vertical = 12.dp).fillMaxWidth()) {
                             ArrowPreference(
                                 title = "清空所有配置",
-                                summary = "只清本模块的设置，九号那边下次启动会覆盖 conf",
                                 startAction = { PrefIcon(MiuixIcons.Symbol.Delete, "清空所有配置") },
                                 onClick = { clearAll() },
                             )
@@ -735,9 +740,26 @@ class SettingsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun LicenseScreen(backdrop: LayerBackdrop?, onBack: () -> Unit) {
+    private fun LicenseScreen(
+    onBackdropReady: (LayerBackdrop?) -> Unit = {},
+    onBack: () -> Unit,
+) {
+    val backdrop = rememberBlurBackdrop(enableBlur = true)
+    SideEffect { onBackdropReady(backdrop) }
         Scaffold(
-            topBar = { BlurredBar(backdrop = backdrop) { TopAppBar(title = "开源许可", color = barColor(backdrop)) } },
+            topBar = {
+                BlurredBar(backdrop = backdrop) {
+                    TopAppBar(
+                        title = "开源许可",
+                        color = barColor(backdrop),
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(MiuixIcons.Symbol.Back.toImageVector(), contentDescription = "返回设置")
+                            }
+                        },
+                    )
+                }
+            },
         ) { inner ->
             LazyColumn(
                 Modifier.fillMaxSize().recordBackdrop(backdrop).padding(horizontal = 12.dp),
@@ -771,9 +793,6 @@ class SettingsActivity : ComponentActivity() {
                             summary = REPO,
                             onClick = { openUrl(REPO) },
                         )
-                    }
-                    Card(Modifier.padding(top = 12.dp)) {
-                        ArrowPreference(title = "返回设置", summary = "回到上一页", onClick = onBack)
                     }
                 }
             }
