@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -122,6 +123,22 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
 
 class SettingsActivity : ComponentActivity() {
 
@@ -220,65 +237,142 @@ class SettingsActivity : ComponentActivity() {
     @Composable
     private fun NavScreen() {
         var sheetOpen by remember { mutableStateOf(false) }
-        val backStack = remember { navBackStackOf(Route.Sign) }
+        // 导航栈只留 Main（pager 容器）+ License；四个 tab 是 pager 页，不进 backStack
+        val backStack = remember { navBackStackOf(Route.Main) }
         val backdrops = remember { mutableStateMapOf<Route, LayerBackdrop?>() }
-        // 转场动画交给 NavDisplay 自己 settle（pop 自带退场），不再重建整棵树
-        val current = backStack.lastOrNull()
-        val currentTab = backStack.lastOrNull { r -> tabs.any { it.route == r } } ?: Route.Sign
-        val selected = tabs.indexOfFirst { it.route == currentTab }.coerceAtLeast(0)
-        // 底栏常驻（含二级页）
-        val showNavBar = true
-        val navBackdrop = backStack.lastOrNull()?.let { backdrops[it] }
+        val pagerState = rememberPagerState(pageCount = { tabs.size })
+        val mainPagerState = rememberMainPagerState(pagerState)
+        // 手指横滑后，选中态跟着 pagerState.currentPage 走（示例 AppContent.kt:204-207 同款）
+        LaunchedEffect(mainPagerState) {
+            snapshotFlow { mainPagerState.pagerState.currentPage }
+                .collect { mainPagerState.syncPage() }
+        }
+        val selected = mainPagerState.selectedPage
+        val currentTab = tabs[selected].route
+        // 底栏只采当前可见页：License 在栈顶时采 License，否则采当前 pager 页
+        val topRoute = backStack.lastOrNull()
+        val navBackdrop = if (topRoute != null && topRoute != Route.Main) backdrops[topRoute] else backdrops[currentTab]
+
+        // 系统返回键：有二级页就 pop；否则从非首页回 page0；首页才交还系统退出
+        BackHandler(enabled = backStack.size > 1 || mainPagerState.selectedPage != 0) {
+            if (backStack.size > 1) {
+                backStack.removeLastOrNull()
+            } else {
+                mainPagerState.animateToPage(0)
+            }
+        }
 
         Box(Modifier.fillMaxSize()) {
             NavDisplay(
                 backStack = backStack,
                 modifier = Modifier.fillMaxSize(),
                 onBack = {
-                    android.util.Log.d("NAVDBG", "onBack before: stack=" + backStack.toList() + " size=" + backStack.size)
-                    if (backStack.size > 1) backStack.removeLastOrNull() else finish()
-                    android.util.Log.d("NAVDBG", "onBack after: stack=" + backStack.toList() + " size=" + backStack.size)
+                    if (backStack.size > 1) {
+                        backStack.removeLastOrNull()
+                    } else if (mainPagerState.selectedPage != 0) {
+                        mainPagerState.animateToPage(0)
+                    } else {
+                        finish()
+                    }
                 },
                 transition = NavTransitions.None,
-                effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius(), backdropColor = MiuixTheme.colorScheme.surface),
+                effects = NavDisplayEffects(
+                    cornerClipRadius = rememberNavSystemCornerRadius(),
+                    backdropColor = MiuixTheme.colorScheme.surface,
+                ),
             ) {
-                entry<Route.Sign> { SignScreen(onSheetOpen = { sheetOpen = it }, onBackdropReady = { backdrops[Route.Sign] = it }) }
-                entry<Route.Look> { LookScreen(onSheetOpen = { sheetOpen = it }, onBackdropReady = { backdrops[Route.Look] = it }) }
-                entry<Route.Lab> { LabScreen(onBackdropReady = { backdrops[Route.Lab] = it }) }
-                entry<Route.About> {
-                    AboutScreen(onBackdropReady = { backdrops[Route.About] = it }, onOpenLicense = {
-                        android.util.Log.d("NAVDBG", "onOpenLicense before: stack=" + backStack.toList() + " size=" + backStack.size)
-                        backStack.add(Route.License)
-                        android.util.Log.d("NAVDBG", "onOpenLicense after: stack=" + backStack.toList() + " size=" + backStack.size)
-                    })
+                // pager 只活在 Main 这一层，License 与它平级（不做第 5 页）
+                entry<Route.Main> {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                        beyondViewportPageCount = 1,
+                        // 弹簧曲线一律用库里的 PagerNavigationSpringSpec，与官方示例一致
+                        flingBehavior = PagerDefaults.flingBehavior(
+                            state = pagerState,
+                            snapAnimationSpec = PagerNavigationSpringSpec,
+                        ),
+                    ) { page ->
+                        when (page) {
+                            0 -> SignScreen(
+                                onSheetOpen = { sheetOpen = it },
+                                onBackdropReady = { backdrops[Route.Sign] = it },
+                            )
+                            1 -> LookScreen(
+                                onSheetOpen = { sheetOpen = it },
+                                onBackdropReady = { backdrops[Route.Look] = it },
+                            )
+                            2 -> LabScreen(onBackdropReady = { backdrops[Route.Lab] = it })
+                            else -> AboutScreen(
+                                onBackdropReady = { backdrops[Route.About] = it },
+                                onOpenLicense = { backStack.add(Route.License) },
+                            )
+                        }
+                    }
                 }
                 entry<Route.License>(transition = NavTransitions.MiuixDefault) {
-                    LicenseScreen(onBackdropReady = { backdrops[Route.License] = it }, onBack = {
-                        android.util.Log.d("NAVDBG", "licenseBack before: stack=" + backStack.toList() + " size=" + backStack.size)
-                        backStack.removeLastOrNull()
-                        android.util.Log.d("NAVDBG", "licenseBack after: stack=" + backStack.toList() + " size=" + backStack.size)
-                    })
+                    LicenseScreen(
+                        onBackdropReady = { backdrops[Route.License] = it },
+                        onBack = { backStack.removeLastOrNull() },
+                    )
                 }
             }
 
-            if (showNavBar && !sheetOpen) {
+            if (!sheetOpen) {
                 GlassNavigationBar(
                     items = tabs.map { GlassNavigationItem(icon = it.icon, label = it.label) },
                     selectedIndex = selected,
-                    onSelect = { idx ->
-                        val target = tabs[idx].route
-                        if (target != current) {
-                            // 清到栈底再换根页面；页签切换 transition=None，不需要清转场层
-                            while (backStack.size > 1) backStack.removeLastOrNull()
-                            if (backStack.isEmpty()) backStack.add(target) else backStack[0] = target
-                        }
-                    },
+                    onSelect = { idx -> mainPagerState.animateToPage(idx) },
                     backdrop = navBackdrop,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
                 )
             }
         }
     }
+
+    /** 底栏切页状态：照示例 MainPagerState 的语义（selectedPage / isNavigating / syncPage）。 */
+    @Stable
+    private class MainPagerState(
+        val pagerState: PagerState,
+        private val coroutineScope: CoroutineScope,
+    ) {
+        var selectedPage by mutableIntStateOf(pagerState.currentPage)
+            private set
+        var isNavigating by mutableStateOf(false)
+            private set
+        private var navJob: Job? = null
+
+        fun animateToPage(targetIndex: Int) {
+            if (targetIndex == selectedPage) return
+            navJob?.cancel()
+            selectedPage = targetIndex
+            isNavigating = true
+            navJob = coroutineScope.launch {
+                val myJob = coroutineContext.job
+                try {
+                    pagerState.springAnimateToPage(targetIndex)
+                } finally {
+                    if (navJob == myJob) {
+                        isNavigating = false
+                        if (pagerState.currentPage != targetIndex) selectedPage = pagerState.currentPage
+                    }
+                }
+            }
+        }
+
+        fun syncPage() {
+            if (!isNavigating && selectedPage != pagerState.currentPage) {
+                selectedPage = pagerState.currentPage
+            }
+        }
+    }
+
+    @Composable
+    private fun rememberMainPagerState(pagerState: PagerState): MainPagerState {
+        val scope = rememberCoroutineScope()
+        return remember(pagerState, scope) { MainPagerState(pagerState, scope) }
+    }
+
     /** 顶栏底色：有采样层时透明，让 textureBlur 的模糊透出来；没 shader 时退回不透明 surface。 */
     @Composable
     private fun barColor(backdrop: LayerBackdrop?): Color =
@@ -687,7 +781,7 @@ class SettingsActivity : ComponentActivity() {
                         Spacer(Modifier.height(spacerHeight))
                     }
                     item {
-                        Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
+                        GlassCard(Modifier.padding(top = 12.dp).fillMaxWidth()) {
                             ArrowPreference(
                                 title = "检测更新",
                                 summary = updSummary,
@@ -702,7 +796,7 @@ class SettingsActivity : ComponentActivity() {
                         }
                     }
                     item {
-                        Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
+                        GlassCard(Modifier.padding(top = 12.dp).fillMaxWidth()) {
                             ArrowPreference(
                                 title = "项目主页",
                                 startAction = { PrefIcon(MiuixIcons.Symbol.Link, "项目主页") },
@@ -716,7 +810,7 @@ class SettingsActivity : ComponentActivity() {
                         }
                     }
                     item {
-                        Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
+                        GlassCard(Modifier.padding(top = 12.dp).fillMaxWidth()) {
                             ArrowPreference(
                                 title = "引用",
                                 summary = "Miuix · KernelSU-Style-UI-Kit · 本项目（GPL-3.0）",
@@ -726,7 +820,7 @@ class SettingsActivity : ComponentActivity() {
                         }
                     }
                     item {
-                        Card(Modifier.padding(vertical = 12.dp).fillMaxWidth()) {
+                        GlassCard(Modifier.padding(vertical = 12.dp).fillMaxWidth()) {
                             ArrowPreference(
                                 title = "清空所有配置",
                                 startAction = { PrefIcon(MiuixIcons.Symbol.Delete, "清空所有配置") },

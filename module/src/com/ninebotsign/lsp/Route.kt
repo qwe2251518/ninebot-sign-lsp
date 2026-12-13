@@ -6,6 +6,8 @@ package com.ninebotsign.lsp
 import top.yukonga.miuix.kmp.nav.core.NavKey
 
 sealed interface Route : NavKey {
+    /** pager 容器：四个页签都活在这一层里，License 与它平级。 */
+    data object Main : Route
     data object Sign : Route
     data object Look : Route
     data object Lab : Route
