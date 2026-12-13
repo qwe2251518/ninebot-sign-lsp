@@ -74,8 +74,16 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        // Miuix 0.9.5-rc06 的库字节码是按 JVM 21 编译的（inline 函数会内联进我们的代码里），
+        // 因此 Kotlin/Java 的编译目标必须同为 21，否则报 INLINE_FROM_HIGHER_PLATFORM。
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        }
     }
 
     buildFeatures {
@@ -100,6 +108,11 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc06")
     implementation("top.yukonga.miuix.kmp:miuix-icons-symbol:0.9.5-rc06")
     implementation("top.yukonga.miuix.kmp:miuix-blur:0.9.5-rc06")
+    // 步骤 2：导航（NavDisplay/NavBackStack/NavTransitions）+ 液态玻璃底栏（GlassNavigationBar）
+    implementation("top.yukonga.miuix.kmp:miuix-nav:0.9.5-rc06")
+    implementation("top.yukonga.miuix.kmp:miuix-glass:0.9.5-rc06")
+    // 关于页的 BgEffect 渐变背景需要 RuntimeShader / isRuntimeShaderSupported
+    implementation("top.yukonga.miuix.kmp:miuix-material:0.9.5-rc06")
 }
 
 // 产物统一命名，便于和旧 build.ps1 的 NinebotSign.apk 对照

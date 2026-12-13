@@ -29,3 +29,16 @@ SPDX-License-Identifier: GPL-3.0-or-later
   `app/src/main/java/com/example/kernelsustyleuikit/ui/util/BlurExt.kt` 修改
   （改动：包名、按 Miuix 0.9.5-rc06 实际 API 调整 `rememberLayerBackdrop` / `textureBlur` 调用、
   API 33 以下退回不透明顶栏），文件头已保留原项目地址与「基于 … 修改」标注。
+
+## 3. Miuix 官方 example 的 BgEffect 背景
+
+- 项目：Miuix（同上，**Apache License 2.0**，全文见 `LICENSES/Apache-2.0.txt`）
+- 源码文件（`example/shared/src/commonMain/kotlin/component/effect/`）：
+  `BgEffectBackground.kt`、`BgEffectConfig.kt`、`BgEffectModifier.kt`、`BgEffectPainter.kt`、
+  `DeviceType.kt`、`OS2BgFrag.kt`、`OS3BgFrag.kt`
+- 使用方式：**整份复制**到 `module/src/com/ninebotsign/lsp/ui/effect/`，用于「关于」页的渐变背景。
+  保留原文件 `Copyright 2026, compose-miuix-ui contributors` 与 `SPDX-License-Identifier: Apache-2.0` 头，
+  文件头另加「改动」说明；实际改动仅三处：包名改为 `com.ninebotsign.lsp.ui.effect`、
+  example 私有的 `ui.isInDarkTheme` 换成 `androidx.compose.foundation.isSystemInDarkTheme()`、
+  `utils.shouldShowSplitPane()` 换成固定 `false`（本项目为手机 App，不做分屏适配）。
+  着色器与配色表（OS2 / OS3、白天 / 夜间、手机 / 平板）保持官方原样。

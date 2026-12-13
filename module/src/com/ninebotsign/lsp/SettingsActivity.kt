@@ -5,6 +5,35 @@
 // 主题：只跟随系统（ColorMode = SYSTEM），不新增持久化配置项。
 package com.ninebotsign.lsp
 
+import top.yukonga.miuix.kmp.icon.symbol.Update
+import top.yukonga.miuix.kmp.icon.symbol.ListView
+import top.yukonga.miuix.kmp.icon.symbol.Link
+import top.yukonga.miuix.kmp.icon.symbol.Document
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Community
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.Icon
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.nav.transition.NavTransitions
+import top.yukonga.miuix.kmp.nav.transition.navTransitionSource
+import top.yukonga.miuix.kmp.glass.GlassCard
+import com.ninebotsign.lsp.ui.effect.BgEffectBackground
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Image as ComposeImage
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -16,32 +45,55 @@ import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.ninebotsign.lsp.ui.BlurredBar
 import com.ninebotsign.lsp.ui.rememberBlurBackdrop
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Schedule
+import top.yukonga.miuix.kmp.icon.symbol.Tune
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+import top.yukonga.miuix.kmp.nav.core.navBackStackOf
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -87,7 +139,6 @@ class SettingsActivity : ComponentActivity() {
     private var confWarn by mutableStateOf(false)
     private var updTitle by mutableStateOf("检测更新")
     private var updSummary by mutableStateOf("从 GitHub 拉取最新版本（" + VER + "）")
-    private var showLicense by mutableStateOf(false)
     private var busy by mutableStateOf(false)
 
     private var pendingReq = 0
@@ -105,13 +156,7 @@ class SettingsActivity : ComponentActivity() {
         setContent {
             val controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.System) }
             MiuixTheme(controller = controller) {
-                val backdrop = rememberBlurBackdrop(enableBlur = true)
-                if (showLicense) {
-                    BackHandler { showLicense = false }
-                    LicenseScreen(backdrop)
-                } else {
-                    SettingsScreen(backdrop)
-                }
+                NavScreen()
             }
         }
     }
@@ -122,119 +167,435 @@ class SettingsActivity : ComponentActivity() {
         if ("1" == sp().getString("ui", "")) pushConfAsync()
     }
 
-    // ---------------- 主题 + 页面 ----------------
+    // ---------------- 导航骨架（第 2 步） ----------------
+    // 四个 tab = 四条 Route；底栏用 Miuix 真组件 GlassNavigationBar（液态玻璃），
+    // 点击直接换根页面（backStack.clear + add）；二级页（开源许可）用 push 叠在栈上。
+    // 页签切换过渡用 NavTransitions.None（不要侧滑）。
+
+    private data class TabSpec(val label: String, val route: Route, val icon: ImageVector)
+
+    private val tabs: List<TabSpec> by lazy {
+        listOf(
+            TabSpec("签到", Route.Sign, MiuixIcons.Symbol.Schedule.toImageVector()),
+            TabSpec("外观", Route.Look, MiuixIcons.Symbol.Image.toImageVector()),
+            TabSpec("实验", Route.Lab, MiuixIcons.Symbol.Tune.toImageVector()),
+            TabSpec("关于", Route.About, MiuixIcons.Symbol.Info.toImageVector()),
+        )
+    }
 
     @Composable
-    private fun SettingsScreen(backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?) {
+    private fun NavScreen() {
+        var sheetOpen by remember { mutableStateOf(false) }
+        val backdrop = rememberBlurBackdrop(enableBlur = true)
+        val backStack = remember { navBackStackOf(Route.Sign) }
+        // 每次从二级页返回后重建 NavDisplay，避免 Expansion 的页面层残留
+        var navEpoch by remember { mutableStateOf(0) }
+        val current = backStack.lastOrNull()
+        val currentTab = backStack.lastOrNull { r -> tabs.any { it.route == r } } ?: Route.Sign
+        val selected = tabs.indexOfFirst { it.route == currentTab }.coerceAtLeast(0)
+        // 底栏常驻（含二级页），切页时靠 navEpoch 重建 NavDisplay 清掉转场层
+        val showNavBar = true
+
+        Box(Modifier.fillMaxSize()) {
+            key(navEpoch) {
+            NavDisplay(
+                backStack = backStack,
+                modifier = Modifier.fillMaxSize(),
+                onBack = {
+                    if (backStack.size > 1) {
+                        while (backStack.size > 1) backStack.removeLastOrNull()
+                        navEpoch++
+                    } else {
+                        finish()
+                    }
+                },
+                transition = NavTransitions.None,
+                effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius(), backdropColor = MiuixTheme.colorScheme.surface),
+            ) {
+                entry<Route.Sign> { SignScreen(backdrop, onSheetOpen = { sheetOpen = it }) }
+                entry<Route.Look> { LookScreen(backdrop, onSheetOpen = { sheetOpen = it }) }
+                entry<Route.Lab> { LabScreen(backdrop) }
+                entry<Route.About> {
+                    AboutScreen(backdrop, onOpenLicense = { backStack.add(Route.License) })
+                }
+                entry<Route.License>(transition = NavTransitions.Expansion) {
+                    LicenseScreen(backdrop, onBack = {
+                        while (backStack.size > 1) backStack.removeLastOrNull()
+                        navEpoch++
+                    })
+                }
+            }
+            }
+
+            if (showNavBar && !sheetOpen) {
+                GlassNavigationBar(
+                    items = tabs.map { GlassNavigationItem(icon = it.icon, label = it.label) },
+                    selectedIndex = selected,
+                    onSelect = { idx ->
+                        val target = tabs[idx].route
+                        if (target != current) {
+                            // 只在栈里留主页面，避免残留的二级页（Expansion 转场）被一起清掉后留下脏内容
+                            while (backStack.size > 1) backStack.removeLastOrNull()
+                            if (backStack.isEmpty()) backStack.add(target) else backStack[0] = target
+                            navEpoch++
+                        }
+                    },
+                    backdrop = backdrop,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                )
+            }
+        }
+    }
+    /** 顶栏底色：有采样层时透明，让 textureBlur 的模糊透出来；没 shader 时退回不透明 surface。 */
+    @Composable
+    private fun barColor(backdrop: LayerBackdrop?): Color =
+        if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
+
+    /** 有 backdrop 时把内容画进采样层；没有（API<33 或关了毛玻璃）就什么都不做。 */
+    private fun Modifier.recordBackdrop(backdrop: LayerBackdrop?): Modifier =
+        if (backdrop == null) this else this.layerBackdrop(backdrop)
+
+    // ---------------- 主题 + 页面 ----------------
+
+    /** 统一页面骨架：毛玻璃顶栏 + LazyColumn；contentPadding 让最后一项能滚出底栏。 */
+    @Composable
+    private fun SettingsPage(
+        title: String,
+        backdrop: LayerBackdrop?,
+        content: LazyListScope.() -> Unit,
+    ) {
         Scaffold(
-            topBar = { BlurredBar(backdrop = backdrop) { TopAppBar(title = "九号自动签到") } },
+            topBar = { BlurredBar(backdrop = backdrop) { TopAppBar(title = title, color = barColor(backdrop)) } },
         ) { inner ->
-            LazyColumn(Modifier.fillMaxSize().padding(inner).padding(horizontal = 12.dp)) {
-                item {
-                    SmallTitle("签到")
-                    Card(Modifier.padding(top = 12.dp)) {
-                        SwitchPreference(
-                            checked = signOn,
-                            onCheckedChange = { signOn = it; save(true) },
-                            title = "自动签到",
-                            summary = "打开九号时自动把当天的签到领掉",
-                        )
-                        RadioButtonPreference(
-                            title = "转发到微信（原版）",
-                            selected = shareMode == "wx",
-                            onClick = { pickShareMode("wx") },
-                            summary = "签到后分享到微信，走原来的分享面板",
-                        )
-                        RadioButtonPreference(
-                            title = "点「更多」",
-                            selected = shareMode == "more",
-                            onClick = { pickShareMode("more") },
-                            summary = "在分享面板里点一下「更多」，点开就算分享",
-                        )
-                        RadioButtonPreference(
-                            title = "后台静默分享（不占屏）",
-                            selected = shareMode == "bg",
-                            onClick = { pickShareMode("bg") },
-                            summary = "直接重放上次的分享请求，不弹任何界面",
-                        )
-                        TextField(
-                            value = postId,
-                            onValueChange = { postId = it; save(true) },
-                            label = "自定义帖子 ID（默认 22716571）",
-                        )
+            LazyColumn(
+                Modifier
+                    .fillMaxSize()
+                    .recordBackdrop(backdrop)
+                    .padding(horizontal = 12.dp),
+                contentPadding = PaddingValues(
+                        top = inner.calculateTopPadding(),
+                        bottom = GlassNavigationBarDefaults.Height + 32.dp,
+                    ),
+            ) {
+                content()
+            }
+        }
+    }
+
+    @Composable
+    private fun SignScreen(backdrop: LayerBackdrop?, onSheetOpen: (Boolean) -> Unit = {}) {
+        var showEditPostId by remember { mutableStateOf(false) }
+        var editPostId by remember { mutableStateOf(postId) }
+        SettingsPage(title = "签到", backdrop = backdrop) {
+            item {
+                Card(Modifier.padding(top = 12.dp)) {
+                    SwitchPreference(
+                        checked = signOn,
+                        onCheckedChange = { signOn = it; save(true) },
+                        title = "自动签到",
+                        summary = "打开九号时自动把当天的签到领掉",
+                    )
+                    RadioButtonPreference(
+                        title = "转发到微信（原版）",
+                        selected = shareMode == "wx",
+                        onClick = { pickShareMode("wx") },
+                        summary = "签到后分享到微信，走原来的分享面板",
+                    )
+                    RadioButtonPreference(
+                        title = "点「更多」",
+                        selected = shareMode == "more",
+                        onClick = { pickShareMode("more") },
+                        summary = "在分享面板里点一下「更多」，点开就算分享",
+                    )
+                    RadioButtonPreference(
+                        title = "后台静默分享（不占屏）",
+                        selected = shareMode == "bg",
+                        onClick = { pickShareMode("bg") },
+                        summary = "直接重放上次的分享请求，不弹任何界面",
+                    )
+                    ArrowPreference(
+                        title = "自定义帖子 ID",
+                        summary = if (postId.isBlank()) "默认 22716571" else postId,
+                        startAction = { PrefIcon(MiuixIcons.Symbol.Edit, "自定义帖子 ID") },
+                        onClick = { editPostId = postId; showEditPostId = true; onSheetOpen(true) },
+                    )
+                    if (showEditPostId) {
+                        OverlayBottomSheet(
+                            show = showEditPostId,
+                            onDismissRequest = { showEditPostId = false; onSheetOpen(false) },
+                            cornerRadius = 38.dp,
+                            outsideMargin = DpSize(16.dp, 16.dp),
+                            insideMargin = DpSize(16.dp, 16.dp),
+                            backgroundColor = Color.Transparent,
+                            title = "编辑 · 自定义帖子 ID",
+                            surface = {
+                                // 底部留 16dp：露出下两角的大圆角（38dp），默认只圆上两角
+                                Modifier
+                                    .padding(bottom = 16.dp)
+                                    .squircleSurface(color = MiuixTheme.colorScheme.surface, cornerRadius = 38.dp)
+                            },
+                        ) {
+                            TextField(
+                                value = editPostId,
+                                onValueChange = { editPostId = it },
+                                label = "帖子 ID",
+                            )
+                            Text(
+                                text = "留空恢复默认 22716571",
+                                fontSize = MiuixTheme.textStyles.footnote1.fontSize,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                TextButton(
+                                    text = "恢复默认",
+                                    onClick = {
+                                        postId = "22716571"
+                                        editPostId = "22716571"
+                                        save(true)
+                                        showEditPostId = false
+                                        onSheetOpen(false)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    text = "确认",
+                                    onClick = {
+                                        postId = editPostId.trim()
+                                        save(true)
+                                        showEditPostId = false
+                                        onSheetOpen(false)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
                     }
                 }
-                item {
-                    SmallTitle("外观")
-                    Card(Modifier.padding(top = 12.dp)) {
-                        SwitchPreference(
-                            checked = vehOn,
-                            onCheckedChange = { vehOn = it; save(true) },
-                            title = "替换电动车图片",
-                            summary = "只改设备页那张车图，其他页面不动",
-                        )
-                        ArrowPreference(title = "从相册选择车图", summary = vehStatus, onClick = { pickImage() })
-                        SwitchPreference(
-                            checked = bgOn,
-                            onCheckedChange = { bgOn = it; save(true) },
-                            title = "替换主页背景图",
-                            summary = "固定的一整层，只铺设备页",
-                        )
-                        ArrowPreference(title = "从相册选择背景图", summary = bgStatus, onClick = { pickBg() })
-                        TextField(
-                            value = vehPath,
-                            onValueChange = { vehPath = it; save(true) },
-                            label = "车图路径（一般不用填）",
-                        )
+            }
+        }
+    }
+
+    @Composable
+    private fun LookScreen(backdrop: LayerBackdrop?, onSheetOpen: (Boolean) -> Unit = {}) {
+        var showEditVehPath by remember { mutableStateOf(false) }
+        var editVehPath by remember { mutableStateOf(vehPath) }
+        SettingsPage(title = "外观", backdrop = backdrop) {
+            item {
+                Card(Modifier.padding(top = 12.dp)) {
+                    SwitchPreference(
+                        checked = vehOn,
+                        onCheckedChange = { vehOn = it; save(true) },
+                        title = "替换电动车图片",
+                        summary = "只改设备页那张车图，其他页面不动",
+                    )
+                    ArrowPreference(title = "从相册选择车图", summary = vehStatus, onClick = { pickImage() })
+                    SwitchPreference(
+                        checked = bgOn,
+                        onCheckedChange = { bgOn = it; save(true) },
+                        title = "替换主页背景图",
+                        summary = "固定的一整层，只铺设备页",
+                    )
+                    ArrowPreference(title = "从相册选择背景图", summary = bgStatus, onClick = { pickBg() })
+                    ArrowPreference(
+                        title = "车图路径",
+                        summary = if (vehPath.isBlank()) "vehicle.png" else vehPath,
+                        startAction = { PrefIcon(MiuixIcons.Symbol.Image, "车图路径") },
+                        onClick = { editVehPath = vehPath; showEditVehPath = true; onSheetOpen(true) },
+                    )
+                    if (showEditVehPath) {
+                        OverlayBottomSheet(
+                            show = showEditVehPath,
+                            onDismissRequest = { showEditVehPath = false; onSheetOpen(false) },
+                            cornerRadius = 38.dp,
+                            outsideMargin = DpSize(16.dp, 16.dp),
+                            insideMargin = DpSize(16.dp, 16.dp),
+                            backgroundColor = Color.Transparent,
+                            title = "编辑 · 车图路径",
+                            surface = {
+                                // 底部留 16dp：露出下两角的大圆角（38dp），默认只圆上两角
+                                Modifier
+                                    .padding(bottom = 16.dp)
+                                    .squircleSurface(color = MiuixTheme.colorScheme.surface, cornerRadius = 38.dp)
+                            },
+                        ) {
+                            TextField(
+                                value = editVehPath,
+                                onValueChange = { editVehPath = it },
+                                label = "车图路径",
+                            )
+                            Text(
+                                text = "留空恢复默认 vehicle.png",
+                                fontSize = MiuixTheme.textStyles.footnote1.fontSize,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                TextButton(
+                                    text = "恢复默认",
+                                    onClick = {
+                                        vehPath = "vehicle.png"
+                                        editVehPath = "vehicle.png"
+                                        save(true)
+                                        showEditVehPath = false
+                                        onSheetOpen(false)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    text = "确认",
+                                    onClick = {
+                                        vehPath = editVehPath.trim()
+                                        save(true)
+                                        showEditVehPath = false
+                                        onSheetOpen(false)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun LabScreen(backdrop: LayerBackdrop?) {
+        SettingsPage(title = "实验", backdrop = backdrop) {
+            item {
+                Card(Modifier.padding(top = 12.dp)) {
+                    SwitchPreference(
+                        checked = fakeExpiry,
+                        onCheckedChange = { fakeExpiry = it; save(true) },
+                        title = "有效期显示为 9999.12.31",
+                        summary = "把界面上的服务有效期日期换掉",
+                    )
+                    SwitchPreference(
+                        checked = autoCheck,
+                        onCheckedChange = { autoCheck = it; save(true) },
+                        title = "自动检测新版本",
+                        summary = "进九号时顺便查一次 GitHub 是否有新版",
+                    )
+                    SwitchPreference(
+                        checked = apiLog,
+                        onCheckedChange = { apiLog = it; save(true) },
+                        title = "详细日志",
+                        summary = "把接口请求、车控表等写进 ninebot-sign.log",
+                    )
+                    ArrowPreference(
+                        title = "配置通道",
+                        summary = confStatus,
+                        onClick = { openAllFilesPage() },
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PrefIcon(symbol: VariableSymbol, label: String) {
+        Icon(
+            imageVector = symbol.toImageVector(),
+            contentDescription = label,
+            modifier = Modifier.padding(end = 6.dp),
+            tint = MiuixTheme.colorScheme.onBackground,
+        )
+    }
+
+    @Composable
+    private fun AboutScreen(backdrop: LayerBackdrop?, onOpenLicense: () -> Unit) {
+        val ctx = LocalContext.current
+        val versionText = remember(ctx) {
+            runCatching {
+                val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+                val code = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+                "v" + (pi.versionName ?: VER) + " (" + code + ")"
+            }.getOrDefault("v" + VER)
+        }
+        val scrollBehavior = MiuixScrollBehavior()
+        Scaffold(
+            topBar = {
+                BlurredBar(backdrop = backdrop) {
+                    TopAppBar(
+                        title = "关于",
+                        subtitle = versionText,
+                        color = barColor(backdrop),
+                        scrollBehavior = scrollBehavior,
+                    )
+                }
+            },
+        ) { inner ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .recordBackdrop(backdrop)
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .padding(horizontal = 12.dp),
+                contentPadding = PaddingValues(
+                        top = inner.calculateTopPadding(),
+                        bottom = GlassNavigationBarDefaults.Height + 32.dp,
+                    ),
+            ) {
                 item {
-                    SmallTitle("实验")
-                    Card(Modifier.padding(top = 12.dp)) {
-                        SwitchPreference(
-                            checked = fakeExpiry,
-                            onCheckedChange = { fakeExpiry = it; save(true) },
-                            title = "有效期显示为 9999.12.31",
-                            summary = "把界面上的服务有效期日期换掉",
-                        )
-                        SwitchPreference(
-                            checked = autoCheck,
-                            onCheckedChange = { autoCheck = it; save(true) },
-                            title = "自动检测新版本",
-                            summary = "进九号时顺便查一次 GitHub 是否有新版",
-                        )
-                        SwitchPreference(
-                            checked = apiLog,
-                            onCheckedChange = { apiLog = it; save(true) },
-                            title = "详细日志",
-                            summary = "把接口请求、车控表等写进 ninebot-sign.log",
-                        )
+                    Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
                         ArrowPreference(
-                            title = "配置通道",
-                            summary = confStatus,
-                            onClick = { openAllFilesPage() },
-                        )
-                    }
-                }
-                item {
-                    SmallTitle("关于")
-                    Card(Modifier.padding(top = 12.dp)) {
-                        ArrowPreference(title = "版本 " + VER, summary = "九号自动签到 · 自动签到 · 换主页图")
-                        ArrowPreference(
-                            title = updTitle,
+                            title = "检测更新",
                             summary = updSummary,
+                            startAction = { PrefIcon(MiuixIcons.Symbol.Update, "检测更新") },
                             onClick = { checkUpdateNow() },
                         )
                     }
-                    Card(Modifier.padding(top = 12.dp)) {
-                        ArrowPreference(title = "开源许可", summary = "Miuix(Apache-2.0) · KernelSU-Style-UI-Kit(GPL-3.0)", onClick = { showLicense = true })
-                        ArrowPreference(title = "项目主页", summary = REPO, onClick = { openUrl(REPO) })
-                        ArrowPreference(title = "酷安主页", summary = HOME, onClick = { openUrl(HOME) })
+                }
+                item {
+                    Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
+                        ArrowPreference(
+                            title = "项目主页",
+                            summary = REPO,
+                            startAction = { PrefIcon(MiuixIcons.Symbol.Link, "项目主页") },
+                            onClick = { openUrl(REPO) },
+                        )
+                        ArrowPreference(
+                            title = "酷安主页",
+                            summary = HOME,
+                            startAction = { PrefIcon(MiuixIcons.Symbol.Community, "酷安主页") },
+                            onClick = { openUrl(HOME) },
+                        )
                     }
-                    Card(Modifier.padding(top = 12.dp)) {
+                }
+                item {
+                    Card(Modifier.padding(top = 12.dp).fillMaxWidth()) {
+                        ArrowPreference(
+                            title = "开源许可",
+                            summary = "Miuix · KernelSU-Style-UI-Kit · 本项目（GPL-3.0）",
+                            modifier = Modifier.navTransitionSource(
+                                route = Route.License,
+                                containerColor = MiuixTheme.colorScheme.surfaceContainer,
+                                sourceKey = "license",
+                            ),
+                            startAction = { PrefIcon(MiuixIcons.Symbol.Document, "开源许可") },
+                            onClick = onOpenLicense,
+                        )
+                        ArrowPreference(
+                            title = "Third Party Licenses",
+                            summary = "Miuix(Apache-2.0) · KernelSU-Style-UI-Kit(GPL-3.0)",
+                            startAction = { PrefIcon(MiuixIcons.Symbol.ListView, "Third Party Licenses") },
+                            onClick = onOpenLicense,
+                        )
+                    }
+                }
+                item {
+                    Card(Modifier.padding(vertical = 12.dp).fillMaxWidth()) {
                         ArrowPreference(
                             title = "清空所有配置",
                             summary = "只清本模块的设置，九号那边下次启动会覆盖 conf",
+                            startAction = { PrefIcon(MiuixIcons.Symbol.Delete, "清空所有配置") },
                             onClick = { clearAll() },
                         )
                     }
@@ -243,12 +604,19 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
+
     @Composable
-    private fun LicenseScreen(backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?) {
+    private fun LicenseScreen(backdrop: LayerBackdrop?, onBack: () -> Unit) {
         Scaffold(
-            topBar = { BlurredBar(backdrop = backdrop) { TopAppBar(title = "开源许可") } },
+            topBar = { BlurredBar(backdrop = backdrop) { TopAppBar(title = "开源许可", color = barColor(backdrop)) } },
         ) { inner ->
-            LazyColumn(Modifier.fillMaxSize().padding(inner).padding(horizontal = 12.dp)) {
+            LazyColumn(
+                Modifier.fillMaxSize().recordBackdrop(backdrop).padding(horizontal = 12.dp),
+                contentPadding = PaddingValues(
+                        top = inner.calculateTopPadding(),
+                        bottom = GlassNavigationBarDefaults.Height + 32.dp,
+                    ),
+            ) {
                 item {
                     Card(Modifier.padding(top = 12.dp)) {
                         Text(
@@ -276,7 +644,7 @@ class SettingsActivity : ComponentActivity() {
                         )
                     }
                     Card(Modifier.padding(top = 12.dp)) {
-                        ArrowPreference(title = "返回设置", summary = "回到上一页", onClick = { showLicense = false })
+                        ArrowPreference(title = "返回设置", summary = "回到上一页", onClick = onBack)
                     }
                 }
             }

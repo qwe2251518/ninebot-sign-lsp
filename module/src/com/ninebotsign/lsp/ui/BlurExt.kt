@@ -4,7 +4,6 @@
 // 改动：换成 com.ninebotsign.lsp 包名，其余保持原样（顶栏毛玻璃容器）
 package com.ninebotsign.lsp.ui
 
-import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -14,17 +13,16 @@ import top.yukonga.miuix.kmp.blur.BlurColors
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun rememberBlurBackdrop(enableBlur: Boolean): LayerBackdrop? {
-    // miuix-blur 0.9.5-rc06 走 RuntimeShader，只有 Android 13（API 33）以上才有效果；
-    // 低版本退回不透明顶栏（模块 minSdk 仍是 26）
-    if (!enableBlur || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
-    val surfaceColor = MiuixTheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surfaceColor)
-    }
+    // 只有 RuntimeShader 可用时才有毛玻璃（API 33+）；低版本返回 null，顶栏/底栏各自走官方不透明降级
+    if (!enableBlur || !isRuntimeShaderSupported()) return null
+    // 只建「空」采样层：以前写成 rememberLayerBackdrop { drawRect(surfaceColor) }，
+    // 层里预铺了一层纯色，等于把采样源换成底色，顶栏怎么调都只是一块灰。
+    return rememberLayerBackdrop()
 }
 
 @Composable
@@ -34,7 +32,7 @@ fun BlurredBar(
     content: @Composable () -> Unit,
 ) {
     Box(
-        modifier = if (blurActive && backdrop != null) {
+        modifier = if (blurActive && backdrop != null && isRuntimeShaderSupported()) {
             Modifier.textureBlur(
                 backdrop = backdrop,
                 shape = RectangleShape,
