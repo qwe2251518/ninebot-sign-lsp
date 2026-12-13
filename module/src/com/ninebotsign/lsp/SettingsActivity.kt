@@ -58,6 +58,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowInsetsControllerCompat
+import android.content.res.Configuration
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -150,6 +154,17 @@ class SettingsActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        val darkMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        // edge-to-edge：状态栏/手势条都透明，内容铺到屏幕边缘（与示例 app 同一套 SystemBarStyle）
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { darkMode },
+            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { darkMode },
+        )
+        if (Build.VERSION.SDK_INT >= 29) window.setNavigationBarContrastEnforced(false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !darkMode
+            isAppearanceLightNavigationBars = !darkMode
+        }
         super.onCreate(savedInstanceState)
         load()
         updateConfStatus()
@@ -520,7 +535,15 @@ class SettingsActivity : ComponentActivity() {
             }.getOrDefault("v" + VER)
         }
         val scrollBehavior = MiuixScrollBehavior()
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(MiuixTheme.colorScheme.surface)
+                .recordBackdrop(backdrop),
+        ) {
+            BgEffectBackground(dynamicBackground = true, modifier = Modifier.fillMaxSize()) {}
         Scaffold(
+            containerColor = Color.Transparent,
             topBar = {
                 BlurredBar(backdrop = backdrop) {
                     TopAppBar(
@@ -535,7 +558,6 @@ class SettingsActivity : ComponentActivity() {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .recordBackdrop(backdrop)
                     .nestedScroll(scrollBehavior.nestedScrollConnection)
                     .padding(horizontal = 12.dp),
                 contentPadding = PaddingValues(
@@ -601,6 +623,7 @@ class SettingsActivity : ComponentActivity() {
                     }
                 }
             }
+        }
         }
     }
 
