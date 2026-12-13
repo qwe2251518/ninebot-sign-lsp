@@ -184,6 +184,7 @@ class SettingsActivity : ComponentActivity() {
     private var confStatus by mutableStateOf("")
     private var confWarn by mutableStateOf(false)
     private val updTitle: String get() = if (updTag != null) "新版 v" + updTag else "检测更新"
+    private var modTag: String = "0.0"
     private var updSummary by mutableStateOf("从 GitHub 拉取最新版本")
     private var busy by mutableStateOf(false)
     private var updTag by mutableStateOf<String?>(null)
@@ -211,7 +212,8 @@ class SettingsActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = !darkMode
         }
         super.onCreate(savedInstanceState)
-        updSummary = "从 GitHub 拉取最新版本（当前 v" + VER + "）"
+        modTag = runCatching { getString(R.string.mod_tag) }.getOrDefault("0.0")
+        updSummary = "从 GitHub 拉取最新版本（当前 v" + modTag + "）"
         load()
         updateConfStatus()
         setContent {
@@ -1286,7 +1288,7 @@ class SettingsActivity : ComponentActivity() {
                 } else if (v == null) {
                     updTag = null
                     updPage = null
-                    updSummary = "已是最新版本（v" + VER + "）"
+                    updSummary = "已是最新版本（v" + modTag + "）"
                 } else {
                     updTag = v.tag
                     updPage = v.page
@@ -1331,8 +1333,8 @@ class SettingsActivity : ComponentActivity() {
 
     private fun isNewerTag(tag: String): Boolean {
         val x = verParts(tag)
-        val y = verParts(VER)
-        val n = minOf(x.size, y.size)
+        val y = verParts(modTag)
+        val n = maxOf(x.size, y.size)
         for (i in 0 until n) {
             val p = if (i < x.size) x[i] else 0
             val q = if (i < y.size) y[i] else 0

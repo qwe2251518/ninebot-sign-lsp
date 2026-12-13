@@ -15,6 +15,12 @@ plugins {
 val toolchain: String = (System.getenv("NINEBOT_TOOLCHAIN")
     ?: "${System.getenv("USERPROFILE")}/.ninebot-toolchain").replace('\\', '/')
 
+val modTag: String = runCatching {
+    providers.exec { commandLine("git", "describe", "--tags", "--abbrev=0") }
+        .standardOutput.asText.get().trim().removePrefix("v")
+}.getOrDefault("0.0")
+logger.lifecycle("MOD_TAG=" + modTag)
+
 android {
     namespace = "com.ninebotsign.lsp"
 
@@ -30,6 +36,7 @@ android {
         targetSdk = 34
         versionCode = 400
         versionName = "4.0"
+        resValue("string", "mod_tag", modTag)
 
         // 模块只有一张 dex 才稳（Vector 装载与旧 build.ps1 的硬约束一致）
         multiDexEnabled = false
@@ -89,6 +96,7 @@ android {
     buildFeatures {
         // 步骤 A2：设置界面用 Kotlin + Compose + Miuix 真实组件
         compose = true
+        resValues = true
         buildConfig = false
     }
 
