@@ -213,6 +213,8 @@ class SettingsActivity : ComponentActivity() {
     private var lastTick: Long = 0L
     private var pendingInstall = false
     private var dlFatal by mutableStateOf(false)
+    private var dlExpSize: Long = -1L
+    private var dlExpDigest: String? = null
     private val SIG_SHA = "79189f4f7babff3823fbec16b42c985f3527cba85036d3b825c699f42692a00b"
 
     private var pendingReq = 0
@@ -242,24 +244,6 @@ class SettingsActivity : ComponentActivity() {
         updateConfStatus()
         ContextCompat.registerReceiver(this, dlReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED)
         resumeDl()
-        if (intent?.getBooleanExtra("fp_selftest", false) == true) {
-            val f = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "fp-selftest.apk")
-            runCatching { f.writeText("selftest") }
-            val u = runCatching { FileProvider.getUriForFile(this, "com.ninebotsign.lsp.fileprovider", f) }.getOrNull()
-            val readBack = runCatching {
-                contentResolver.openInputStream(u ?: Uri.EMPTY)?.use { it.read() }
-            }.getOrNull()
-            Log.i("FPSELFTEST", "file=" + f.absolutePath + " uri=" + u + " read=" + readBack)
-        }
-        if (intent?.getBooleanExtra("install_selftest", false) == true) {
-            val g = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "ninebot-sign-lsp-selftest.apk")
-            runCatching { g.writeText("selftest") }
-            dlTag = "selftest"
-            sp().edit().putString("dlTag", "selftest").apply()
-            dlState = 2
-            Log.i("FPSELFTEST", "install_selftest canInstall=" + canInstall())
-            installApk()
-        }
         setContent {
             val controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.System) }
             MiuixTheme(controller = controller) {
@@ -275,11 +259,17 @@ class SettingsActivity : ComponentActivity() {
         val tag0 = if (dlTag.isNotEmpty()) dlTag else (sp().getString("dlTag", "") ?: "")
         val ready = dlState == 2 || (tag0.isNotEmpty() && dlFile(tag0).exists())
         if ((pendingInstall || sp().getBoolean("dlPending", false)) && ready && canInstall()) {
+            if (dlTag.isEmpty()) dlTag = tag0
+            val bad = verifyApk(dlFile(dlTag))
             pendingInstall = false
             sp().edit().putBoolean("dlPending", false).apply()
-            if (dlTag.isEmpty()) dlTag = tag0
-            dlState = 2
-            installApk()
+            if (bad == null) {
+                dlState = 2
+                persistDlState()
+                installApk()
+            } else {
+                blockDl(bad)
+            }
         }
         if ("1" == sp().getString("ui", "")) pushConfAsync()
     }
@@ -1354,6 +1344,7 @@ class SettingsActivity : ComponentActivity() {
                 } else {
                     updTag = v.tag
                     updPage = v.page
+                    sp().edit().putString("dlPageUrl", v.page ?: "").apply()
                     updSize = v.size
                     updApk = v.apk
                     updDigest = v.digest
@@ -1362,6 +1353,9 @@ class SettingsActivity : ComponentActivity() {
                     if (dlState != 1) {
                         dlState = 0
                         dlFails = 0
+                        dlFatal = false
+                        dlErr = ""
+                        persistDlState()
                     }
                     refreshUpdSummary()
                 }
@@ -1488,15 +1482,46 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
+    private fun persistDlState() {
+        sp().edit()
+            .putInt("dlStateF", dlState)
+            .putString("dlErr", dlErr)
+            .putBoolean("dlFatal", dlFatal)
+            .putInt("dlFails", dlFails)
+            .apply()
+    }
+
     private fun resumeDl() {
+        if (dlTag.isEmpty()) dlTag = sp().getString("dlTag", "") ?: ""
+        if (updPage == null) {
+            val p0 = sp().getString("dlPageUrl", "") ?: ""
+            if (p0.isNotEmpty()) updPage = p0
+        }
+        dlExpSize = sp().getLong("dlExpSize", -1L)
+        val dg0 = sp().getString("dlExpDigest", "") ?: ""
+        dlExpDigest = if (dg0.isEmpty()) null else dg0
         if (dlId < 0) {
             val id = sp().getLong("dlId", -1L)
-            if (id > 0) {
-                dlId = id
-                dlTag = sp().getString("dlTag", "") ?: ""
-            }
+            if (id > 0) dlId = id
         }
-        if (dlId > 0) onDlQuery()
+        if (dlId > 0) {
+            onDlQuery()
+            return
+        }
+        val st = sp().getInt("dlStateF", 0)
+        if (st == 3) {
+            dlState = 3
+            dlErr = sp().getString("dlErr", "") ?: ""
+            dlFatal = sp().getBoolean("dlFatal", false)
+            dlFails = sp().getInt("dlFails", 0)
+            refreshUpdSummary()
+        } else if (st == 2 && dlTag.isNotEmpty() && dlFile(dlTag).exists()) {
+            dlState = 2
+            dlPct = 100
+            refreshUpdSummary()
+        } else if (st != 0) {
+            sp().edit().putInt("dlStateF", 0).apply()
+        }
     }
 
     private fun onDlQuery() {
@@ -1580,7 +1605,16 @@ class SettingsActivity : ComponentActivity() {
         dlErr = ""
         lastBytes = -1L
         lastTick = System.currentTimeMillis()
-        sp().edit().putLong("dlId", id).putString("dlTag", tag).apply()
+        dlExpSize = updSize
+        dlExpDigest = updDigest
+        sp().edit()
+            .putLong("dlId", id)
+            .putString("dlTag", tag)
+            .putLong("dlExpSize", dlExpSize)
+            .putString("dlExpDigest", dlExpDigest ?: "")
+            .putInt("dlStateF", 1)
+            .putBoolean("dlFatal", false)
+            .apply()
         refreshUpdSummary()
         Handler(Looper.getMainLooper()).post(dlPoll)
     }
@@ -1591,6 +1625,7 @@ class SettingsActivity : ComponentActivity() {
         dlFatal = false
         dlFails++
         dlPct = 0
+        persistDlState()
         refreshUpdSummary()
     }
 
@@ -1599,6 +1634,10 @@ class SettingsActivity : ComponentActivity() {
         dlErr = msg
         dlFatal = true
         dlPct = 0
+        if (dlTag.isNotEmpty()) runCatching { dlFile(dlTag).delete() }
+        sp().edit().remove("dlId").apply()
+        dlId = -1L
+        persistDlState()
         refreshUpdSummary()
     }
 
@@ -1615,6 +1654,7 @@ class SettingsActivity : ComponentActivity() {
         dlState = 2
         dlFatal = false
         dlPct = 100
+        persistDlState()
         refreshUpdSummary()
     }
 
@@ -1645,8 +1685,8 @@ class SettingsActivity : ComponentActivity() {
 
     private fun verifyApk(f: File): String? {
         if (!f.exists() || f.length() == 0L) return "文件不存在"
-        if (updSize > 0 && f.length() != updSize) return "大小不符，已阻止安装"
-        val dg = updDigest
+        if (dlExpSize > 0 && f.length() != dlExpSize) return "大小不符，已阻止安装"
+        val dg = dlExpDigest
         if (!dg.isNullOrEmpty()) {
             val want = dg.removePrefix("sha256:").lowercase()
             if (want != sha256File(f)) return "摘要不符，已阻止安装"
@@ -1669,6 +1709,11 @@ class SettingsActivity : ComponentActivity() {
         if (!f.exists()) {
             dlState = 0
             refreshUpdSummary()
+            return
+        }
+        val bad = verifyApk(f)
+        if (bad != null) {
+            blockDl(bad)
             return
         }
         if (!canInstall()) {
