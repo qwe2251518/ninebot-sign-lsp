@@ -5765,30 +5765,46 @@ static volatile boolean flowStarted;
             return;
         }
         shareFlowArmed = true;
-        vlog("分享入口：已排定 " + delayMs + "ms 后开始（shareBg=" + confOn("shareBg", false) + "，autoShare=" + "1".equals(conf().get("autoShare")) + "）");
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+        final long startedAt = android.os.SystemClock.uptimeMillis();
+        new Thread(new Runnable() {
             public void run() {
                 try {
-                    if (!autoShareOn()) {
-                        vlog("自动分享：开关已关闭，跳过");
-                        return;
+                    final boolean shareBgOn = confOn("shareBg", false);
+                    final boolean autoShareAtStart = confOn("autoShare", false);
+                    final String mode = shareMode();
+                    vlog("分享入口：已排定 " + delayMs + "ms 后开始（shareBg=" + shareBgOn + "，autoShare=" + autoShareAtStart + "）");
+                    long spent = android.os.SystemClock.uptimeMillis() - startedAt;
+                    long wait = delayMs - spent;
+                    if (wait < 0L) {
+                        wait = 0L;
                     }
-                    String sm = shareMode();
-                    if (sm.length() == 0) {
-                        vlog("自动分享：没选分享方式，跳过");
-                        return;
-                    }
-                    vlog("自动分享：本次方式=" + sm);
-                    if ("bg".equals(sm)) {
-                        startBgShare();
-                        return;
-                    }
-                    startNewFlow();
+                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                        public void run() {
+                            try {
+                                if (!autoShareAtStart) {
+                                    vlog("自动分享：开关已关闭，跳过");
+                                    return;
+                                }
+                                if (mode.length() == 0) {
+                                    vlog("自动分享：没选分享方式，跳过");
+                                    return;
+                                }
+                                vlog("自动分享：本次方式=" + mode);
+                                if ("bg".equals(mode)) {
+                                    startBgShare();
+                                    return;
+                                }
+                                startNewFlow();
+                            } catch (Throwable t) {
+                                log("分享入口失败 " + t);
+                            }
+                        }
+                    }, wait);
                 } catch (Throwable t) {
                     log("分享入口失败 " + t);
                 }
             }
-        }, delayMs);
+        }).start();
     }
 
     private static void hookRnIntent(ClassLoader cl) {
