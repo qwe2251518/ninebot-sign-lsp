@@ -37,6 +37,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image as ComposeImage
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
@@ -181,9 +183,12 @@ class SettingsActivity : ComponentActivity() {
     private var apiLog by mutableStateOf(false)
     private var confStatus by mutableStateOf("")
     private var confWarn by mutableStateOf(false)
-    private var updTitle by mutableStateOf("检测更新")
-    private var updSummary by mutableStateOf("从 GitHub 拉取最新版本（版本号读取中）")
+    private val updTitle: String get() = if (updTag != null) "新版 v" + updTag else "检测更新"
+    private var updSummary by mutableStateOf("从 GitHub 拉取最新版本")
     private var busy by mutableStateOf(false)
+    private var updTag by mutableStateOf<String?>(null)
+    private var updPage by mutableStateOf<String?>(null)
+    private var updSize by mutableStateOf(0L)
 
     private var pendingReq = 0
 
@@ -206,6 +211,7 @@ class SettingsActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = !darkMode
         }
         super.onCreate(savedInstanceState)
+        updSummary = "从 GitHub 拉取最新版本（当前 v" + VER + "）"
         load()
         updateConfStatus()
         setContent {
@@ -810,10 +816,11 @@ class SettingsActivity : ComponentActivity() {
                     item {
                         GlassCard(Modifier.padding(top = 12.dp).fillMaxWidth()) {
                             ArrowPreference(
-                                title = "检测更新",
+                                title = updTitle,
                                 summary = updSummary,
                                 startAction = { PrefIcon(MiuixIcons.Symbol.Update, "检测更新") },
-                                onClick = { checkUpdateNow() },
+                                enabled = !busy,
+                                onClick = { onUpdClick() },
                             )
                             SwitchPreference(
                                 checked = autoCheck,
@@ -1260,38 +1267,39 @@ class SettingsActivity : ComponentActivity() {
     private fun checkUpdateNow() {
         if (busy) return
         busy = true
-        updTitle = "检测更新"
         updSummary = "正在检查…"
         Thread {
-            var info: String? = null
+            var info: Upd? = null
             var err: String? = null
             try {
                 info = checkUpdate()
             } catch (t: Throwable) {
-                err = "检查失败：" + (t.message ?: t.javaClass.simpleName)
+                err = t.message ?: t.javaClass.simpleName
             }
             runOnUiThread {
                 busy = false
                 val v = info
                 if (err != null) {
-                    updTitle = "检测更新"
-                    updSummary = err
+                    updTag = null
+                    updPage = null
+                    updSummary = "检查失败：" + err + "，点此重试"
                 } else if (v == null) {
-                    updTitle = "检测更新"
-                    updSummary = "已是最新版本（" + VER + "）"
+                    updTag = null
+                    updPage = null
+                    updSummary = "已是最新版本（v" + VER + "）"
                 } else {
-                    val parts = v.split("|")
-                    updTitle = "下载 " + parts[0]
-                    updSummary = "发现新版本 " + parts[0] + "，点此打开下载页"
-                    downloadedUrl = parts.getOrNull(1) ?: ""
+                    updTag = v.tag
+                    updPage = v.page
+                    updSize = v.size
+                    updSummary = "发现 v" + v.tag + "（" + fmtSize(v.size) + "），点此打开下载页"
                 }
             }
         }.start()
     }
 
-    private var downloadedUrl = ""
+    private data class Upd(val tag: String, val page: String, val size: Long)
 
-    private fun checkUpdate(): String? {
+    private fun checkUpdate(): Upd? {
         val c = URL("https://api.github.com/repos/qwe2251518/ninebot-sign-lsp/releases/latest")
             .openConnection() as HttpURLConnection
         c.connectTimeout = 8000
@@ -1304,12 +1312,33 @@ class SettingsActivity : ComponentActivity() {
         val o = JSONObject(body)
         var tag = o.optString("tag_name", "")
         if (tag.startsWith("v")) tag = tag.substring(1)
+        val page = o.optString("html_url", "")
+        if (tag.isEmpty() || page.isEmpty()) throw RuntimeException("no release page")
+        if (!isNewerTag(tag)) return null
+        var size = 0L
         val assets = o.optJSONArray("assets")
-        if (assets == null || assets.length() == 0) throw RuntimeException("no apk asset")
-        val url = assets.getJSONObject(0).optString("browser_download_url", null)
-        if (url == null || url.isEmpty()) throw RuntimeException("no apk asset")
-        if (verCmp(tag, VER) <= 0) return null
-        return tag + "|" + url
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val a = assets.optJSONObject(i) ?: continue
+                if (a.optString("name", "").endsWith(".apk")) {
+                    size = a.optLong("size", 0L)
+                    break
+                }
+            }
+        }
+        return Upd(tag, page, size)
+    }
+
+    private fun isNewerTag(tag: String): Boolean {
+        val x = verParts(tag)
+        val y = verParts(VER)
+        val n = minOf(x.size, y.size)
+        for (i in 0 until n) {
+            val p = if (i < x.size) x[i] else 0
+            val q = if (i < y.size) y[i] else 0
+            if (p != q) return p > q
+        }
+        return false
     }
 
     private fun verParts(v: String?): IntArray {
@@ -1327,24 +1356,31 @@ class SettingsActivity : ComponentActivity() {
         return out.toIntArray()
     }
 
-    private fun verCmp(a: String?, b: String?): Int {
-        val x = verParts(a)
-        val y = verParts(b)
-        val n = maxOf(x.size, y.size)
-        for (i in 0 until n) {
-            val p = if (i < x.size) x[i] else 0
-            val q = if (i < y.size) y[i] else 0
-            if (p != q) return if (p > q) 1 else -1
-        }
-        return 0
-    }
-
     private fun openUrl(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (t: Throwable) {
-            toast("没有可用的浏览器")
+            try {
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm.setPrimaryClip(ClipData.newPlainText("link", url))
+                val back = runCatching { cm.primaryClip?.getItemAt(0)?.text?.toString() }.getOrNull()
+                toast(if (back == url) "没打开浏览器，链接已复制（已校验）" else "没打开浏览器，链接已复制（校验失败）")
+            } catch (e: Throwable) {
+                toast("没有可用的浏览器")
+            }
         }
+    }
+
+    private fun onUpdClick() {
+        if (busy) return
+        val p = updPage
+        if (p != null) openUrl(p) else checkUpdateNow()
+    }
+
+    private fun fmtSize(b: Long): String {
+        if (b <= 0L) return "未知大小"
+        if (b < 1024L * 1024L) return (b / 1024L).toString() + " KB"
+        return String.format(java.util.Locale.US, "%.1f MB", b / 1048576.0)
     }
 
     private fun toast(s: String) {
