@@ -8,6 +8,7 @@
 
     <!-- blur 库声明 minSdk 33，低版本靠运行时 Build.VERSION 判断退回不透明顶栏 -->
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 只在 Android 9 及以下走「直接写 Pictures 目录」那条退路时用得上 -->
@@ -50,6 +51,16 @@
             android:name=".ConfProvider"
             android:authorities="com.ninebotsign.lsp.conf"
             android:exported="true" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="com.ninebotsign.lsp.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- ===== 经典 Xposed API 82 模块声明（LSPosed 直接识别）===== -->
         <meta-data
