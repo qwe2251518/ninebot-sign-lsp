@@ -6654,7 +6654,7 @@ static String diagPost(String url, String body, String ctype) {
     }
 
     static final String MOD_PKG = "com.ninebotsign.lsp";
-    static final String MOD_VER = "3.2";
+    static final String MOD_VER = "4.0.5";
 
     /** 模块自己 apk 的 versionName：跟 AndroidManifest 同步，省得改了版本号又忘了改这里 */
     static String modVer() {
@@ -6664,6 +6664,24 @@ static String diagPost(String url, String body, String ctype) {
                 String v = c.getPackageManager().getPackageInfo(MOD_PKG, 0).versionName;
                 if (v != null && v.length() > 0) {
                     return v;
+                }
+            }
+        } catch (Throwable t) {
+        }
+        return MOD_VER;
+    }
+
+    static String modTag() {
+        try {
+            Context c = appCtx;
+            if (c != null) {
+                android.content.Context mc = c.createPackageContext(MOD_PKG, 0);
+                int id = mc.getResources().getIdentifier("mod_tag", "string", MOD_PKG);
+                if (id != 0) {
+                    String t = mc.getResources().getString(id);
+                    if (t != null && t.length() > 0) {
+                        return t.trim().replace("v", "");
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -6731,12 +6749,12 @@ static String diagPost(String url, String body, String ctype) {
                     if (tag == null) {
                         return;
                     }
-                    String mv = modVer();
+                    String mv = modTag();
                     if (verNewer(tag, mv)) {
-                        log("自动更新检测：发现新版本 " + tag + "（当前 " + mv + "）");
+                        log("自动更新检测：发现新版本 " + tag + "（当前 v" + mv + "）");
                         toast("九号模块有新版本 " + tag + "，去 GitHub 下载");
                     } else {
-                        log("自动更新检测：已是最新（" + mv + "）");
+                        log("自动更新检测：已是最新（v" + mv + "）");
                     }
                 } catch (Throwable t) {
                     log("自动更新检测失败：" + t);
