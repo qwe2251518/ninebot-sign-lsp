@@ -261,6 +261,24 @@ public class SignHook implements IXposedHookLoadPackage {
                         }
                         maybeSign();
                     }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        try {
+                            if (!apiProbeOn()) {
+                                return;
+                            }
+                            Object r = p.getResult();
+                            Object req = p.args[0];
+                            Object u = XposedHelpers.callMethod(req, "url");
+                            String us = u == null ? "" : String.valueOf(u);
+                            if (r != null && us.indexOf("share-callback") >= 0) {
+                                Object code = XposedHelpers.callMethod(r, "code");
+                                log("SHAREAPI   响应 code=" + code + " " + clip(us, 200));
+                            }
+                        } catch (Throwable t) {
+                        }
+                    }
                 });
 
         hook(lp, "cn.ninebot.lib.passport.account.PassportApiClient", "generateAuthorizationHeaders",
@@ -5560,6 +5578,12 @@ private static void findDb(java.io.File dir, java.util.List<java.io.File> out, i
     }
 static volatile boolean flowStarted;
     static volatile boolean shareDoneFlag;
+    static volatile boolean shareFlowFinished;
+    /** 本次分享是否已拉起系统选择器（跨进程），只有这种情况才需要 root 返回键收尾 */
+    static volatile boolean shareChooserLikely;
+    static volatile long shareDoneAtMs;
+    static volatile int shareAltX = -1, shareAltY = -1;
+    static volatile boolean shareAltTried;
     static volatile boolean ultraArmed;
 
 
@@ -5769,9 +5793,9 @@ static volatile boolean flowStarted;
         new Thread(new Runnable() {
             public void run() {
                 try {
-                    final boolean shareBgOn = confOn("shareBg", false);
                     final boolean autoShareAtStart = confOn("autoShare", false);
                     final String mode = shareMode();
+                    final boolean shareBgOn = autoShareAtStart && "bg".equals(mode);
                     vlog("分享入口：已排定 " + delayMs + "ms 后开始（shareBg=" + shareBgOn + "，autoShare=" + autoShareAtStart + "）");
                     long spent = android.os.SystemClock.uptimeMillis() - startedAt;
                     long wait = delayMs - spent;
@@ -5851,8 +5875,11 @@ static volatile boolean flowStarted;
                 try {
                     if ("1".equals(conf().get("autoShare")) && !flowStarted
                             && !autoShareTodayDone() && sTopAct != null) {
-                        flowStarted = true;
-                        shareDoneFlag = false;
+        flowStarted = true;
+        shareDoneFlag = false;
+        shareFlowFinished = false;
+        shareChooserLikely = false;
+                        shareAltTried = false;
                         log("自动分享：新流程启动（等 " + n[0] + " 秒）");
                         openPostDirect(sTopAct);
                         h.postDelayed(new Runnable() {
@@ -5861,11 +5888,17 @@ static volatile boolean flowStarted;
                             public void run() {
                                 try {
                                     w[0]++;
-                                    if (shareDoneFlag || w[0] >= 45) {
+                                    boolean softDone = shareDoneFlag
+                                            && (System.currentTimeMillis() - shareDoneAtMs) >= 6000L;
+                                    if (w[0] >= 45 || softDone) {
                                         if (!shareDoneFlag) {
+                                            endShareAttempt("超时");
                                             log("自动分享：等分享完成超时，先回主页");
+                                        } else {
+                                            endShareAttempt("成功");
+                                            log("自动分享：分享完成后 6 秒宽限到，结束流程");
                                         }
-                                        returnHome();
+                                        finishShareFlow();
                                         return;
                                     }
                                 } catch (Throwable t) {
@@ -5886,13 +5919,18 @@ static volatile boolean flowStarted;
         }, 2000);
     }
 
-    static void returnHome() {
+    static void finishShareFlow() {
+        if (shareFlowFinished) {
+            return;
+        }
+        shareFlowFinished = true;
         try {
             android.content.Context ctx = appContext();
             if (ctx == null) {
                 ctx = sTopAct;
             }
             android.app.Activity a = sTopAct;
+            boolean backed = false;
             if (a != null) {
                 String cn = a.getClass().getName();
                 if (cn.indexOf("WebActivity") >= 0 || cn.indexOf("NBReactActivity") >= 0) {
@@ -5900,7 +5938,18 @@ static volatile boolean flowStarted;
                         a.finish();
                     } catch (Throwable t) {
                     }
+                } else if (cn.indexOf("MainActivity") < 0) {
+                    try {
+                        a.onBackPressed();
+                        backed = true;
+                        log("自动分享：对本页反射 onBackPressed（语义等同用户返回）");
+                    } catch (Throwable t) {
+                        log("自动分享：反射 onBackPressed 失败 " + t);
+                    }
                 }
+            }
+            if (!backed) {
+                log("自动分享：本页已结束，直接回主页");
             }
             if (ctx == null) {
                 return;
@@ -5914,7 +5963,7 @@ static volatile boolean flowStarted;
                     | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                     | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
             ctx.startActivity(in);
-            log("自动分享：已完成，回到主页");
+            log("自动分享：链路结束（" + (backed ? "已发返回键" : "无需返回键") + "+回主页 intent）");
         } catch (Throwable t) {
             log("自动分享：回主页异常 " + t);
         }
@@ -6094,6 +6143,78 @@ private static volatile android.app.Activity sTopAct;
         }
     }
 
+    static void collectTopShareCandidates(android.view.View v, android.view.View dv,
+                                          java.util.List<android.view.View> out, int depth) {
+        if (v == null || depth > 40) {
+            return;
+        }
+        try {
+            if (v.isClickable() && v.getVisibility() == android.view.View.VISIBLE) {
+                int vw = v.getWidth();
+                int vh = v.getHeight();
+                int dw = dv.getWidth();
+                int dh = dv.getHeight();
+                if (vw >= 48 && vh >= 48 && dw > 0 && dh > 0
+                        && vw <= (int) (dw * 0.25f) && vh <= (int) (dh * 0.12f)
+                        && vw <= vh * 1.8f && vh <= vw * 1.8f) {
+                    int[] loc = new int[2];
+                    v.getLocationOnScreen(loc);
+                    int cx = loc[0] + vw / 2;
+                    int cy = loc[1] + vh / 2;
+                    if (cx > (int) (dw * 0.75f) && cy < (int) (dh * 0.12f)) {
+                        out.add(v);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                collectTopShareCandidates(g.getChildAt(i), dv, out, depth + 1);
+            }
+        }
+    }
+
+    static android.view.View findTopShareIcon(android.view.View dv) {
+        java.util.List<android.view.View> hits = new java.util.ArrayList<android.view.View>();
+        collectTopShareCandidates(dv, dv, hits, 0);
+        android.view.View best = null;
+        android.view.View second = null;
+        int bestCx = -1;
+        int secondCx = -1;
+        for (android.view.View v : hits) {
+            int[] loc = new int[2];
+            v.getLocationOnScreen(loc);
+            int cx = loc[0] + v.getWidth() / 2;
+            log("自动分享：右上角候选 " + v.getClass().getSimpleName()
+                    + " [" + loc[0] + "," + loc[1] + "][" + (loc[0] + v.getWidth())
+                    + "," + (loc[1] + v.getHeight()) + "]");
+            if (cx > bestCx) {
+                second = best;
+                secondCx = bestCx;
+                bestCx = cx;
+                best = v;
+            } else if (cx > secondCx) {
+                secondCx = cx;
+                second = v;
+            }
+        }
+        shareAltX = -1;
+        shareAltY = -1;
+        if (second != null) {
+            int[] l2 = new int[2];
+            second.getLocationOnScreen(l2);
+            shareAltX = l2[0] + second.getWidth() / 2;
+            shareAltY = l2[1] + second.getHeight() / 2;
+        }
+        if (hits.size() > 1) {
+            log("自动分享：右上角有 " + hits.size() + " 个候选，先试最右 cx=" + bestCx
+                    + "，备选 cx=" + secondCx);
+        }
+        return best;
+    }
+
     static void tapShareIcon() {
         android.app.Activity a = sTopAct;
         if (a == null) {
@@ -6105,10 +6226,25 @@ private static volatile android.app.Activity sTopAct;
         int w = dv == null ? 0 : dv.getWidth();
         int h = dv == null ? 0 : dv.getHeight();
         if (w <= 0 || h <= 0) {
-            tapStep(665, 2455, "分享");
+            log("自动分享：窗口尺寸未知，走回落坐标 (1292,184)");
+            tapStep(1292, 184, "分享");
             return;
         }
-        tapStep((int) (w * 0.4618f), (int) (h * 0.9590f), "分享");
+        android.view.View icon = findTopShareIcon(dv);
+        if (icon == null) {
+            int fx = (int) (w * 0.897f);
+            int fy = (int) (h * 0.072f);
+            log("自动分享：右上角没找到分享图标，走回落坐标 (" + fx + "," + fy + ")");
+            tapStep(fx, fy, "分享");
+            return;
+        }
+        int[] loc = new int[2];
+        icon.getLocationOnScreen(loc);
+        int vw = icon.getWidth();
+        int vh = icon.getHeight();
+        log("自动分享：右上角分享图标 " + icon.getClass().getSimpleName()
+                + " [" + loc[0] + "," + loc[1] + "][" + (loc[0] + vw) + "," + (loc[1] + vh) + "]");
+        tapStep(loc[0] + vw / 2, loc[1] + vh / 2, "分享");
     }
 
     private void hookShareIntent() {
@@ -6182,6 +6318,63 @@ private static volatile android.app.Activity sTopAct;
                     }
                 }
             });
+            try {
+                XposedBridge.hookAllMethods(android.app.Activity.class, "startActivityForResult", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        try {
+                            if (!flowStarted) {
+                                return;
+                            }
+                            Object[] as = p.args;
+                            for (int i = 0; as != null && i < as.length && i < 4; i++) {
+                                if (as[i] instanceof android.content.Intent) {
+                                    android.content.Intent it = (android.content.Intent) as[i];
+                                    String act = it.getAction();
+                                    log("自动分享：Activity.startActivityForResult act=" + act + " comp=" + it.getComponent());
+                                    if (android.content.Intent.ACTION_CHOOSER.equals(act)) {
+                                        p.setResult(null);
+                                        log("自动分享：拦下系统选择器（ActivityForResult 路径，点「更多」已算分享，不弹面板）");
+                                        finishShare(new android.os.Handler(android.os.Looper.getMainLooper()));
+                                        return;
+                                    }
+                                    break;
+                                }
+                            }
+                        } catch (Throwable t) {
+                        }
+                    }
+                });
+                XposedBridge.hookAllMethods(android.app.Activity.class, "startActivity", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        try {
+                            if (!flowStarted) {
+                                return;
+                            }
+                            Object[] as = p.args;
+                            for (int i = 0; as != null && i < as.length && i < 3; i++) {
+                                if (as[i] instanceof android.content.Intent) {
+                                    android.content.Intent it = (android.content.Intent) as[i];
+                                    String act = it.getAction();
+                                    log("自动分享：Activity.startActivity act=" + act + " comp=" + it.getComponent());
+                                    if (android.content.Intent.ACTION_CHOOSER.equals(act)) {
+                                        p.setResult(null);
+                                        log("自动分享：拦下系统选择器（Activity 路径，点「更多」已算分享，不弹面板）");
+                                        finishShare(new android.os.Handler(android.os.Looper.getMainLooper()));
+                                        return;
+                                    }
+                                    break;
+                                }
+                            }
+                        } catch (Throwable t) {
+                        }
+                    }
+                });
+                note("OK   Activity#startActivity（诊断）");
+            } catch (Throwable t) {
+                log("分享 Activity 诊断钩子失败 " + t);
+            }
             note("OK   ContextWrapper#startActivity（分享选择器拦截）");
             try {
                 Class<?> ci = XposedHelpers.findClass("android.app.ContextImpl", null);
@@ -6447,27 +6640,26 @@ private static volatile android.app.Activity sTopAct;
 
     static volatile boolean taskCenterOpened;
 
-    static void pressBackKey() {
-        new Thread(new Runnable() {
-            public void run() {
-                try {
-                    android.app.Instrumentation ins = new android.app.Instrumentation();
-                    ins.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-                    log("自动分享：按了一下返回键（收起系统分享选择器）");
-                } catch (Throwable t) {
-                    vlog("自动分享：返回键不可用（" + t + "）");
-                }
-            }
-        }).start();
+    static void endShareAttempt(String why) {
+        boolean was = flowStarted;
+        flowStarted = false;
+        shareChooserLikely = false;
+        shareAltTried = false;
+        if (was) {
+            log("自动分享：流程标志已复位（" + why + "）");
+        }
     }
 
     static void finishShare(final android.os.Handler h) {
+        if (shareDoneFlag) {
+            return;
+        }
         shareDoneFlag = true;
+        shareDoneAtMs = System.currentTimeMillis();
         autoShareMarkToday();
         h.postDelayed(new Runnable() {
             public void run() {
                 dismissSharePanel();
-                pressBackKey();
                 h.postDelayed(new Runnable() {
                     public void run() {
                         log("自动领取：分享完成，走原生接口领奖");
@@ -6511,19 +6703,40 @@ private static volatile android.app.Activity sTopAct;
                             h.postDelayed(this, 1200);
                             return;
                         }
+                        if ("更多".equals(want)) {
+                            shareChooserLikely = true;
+                        }
                         finishShare(h);
                         return;
                     }
-                    if (panelShown("分享文本") || panelShown("复制链接")) {
-                        log("自动分享：系统分享面板已打开（点开即算分享，不用真的发出去）");
+                    if (!panelShown("分享到") && !panelShown("更多")
+                            && (panelShown("分享文本") || panelShown("复制链接"))) {
+                        log("自动分享：系统分享面板已打开（点开即算分享，不用真的发出去；"
+                                + "数据没加载完时点「…」会直跳这里，也按成功计）");
+                        shareChooserLikely = true;
                         finishShare(h);
                         return;
                     }
                     if (n[0] == 6 || n[0] == 20 || n[0] == 40) {
                         log("自动分享：还没看到分享面板，界面文字=" + clip(panelTexts(), 160));
                     }
+                    if (shareAltX >= 0 && !shareAltTried && n[0] >= 5) {
+                        shareAltTried = true;
+                        log("自动分享：最右候选没弹出面板，改试备选 (" + shareAltX + "," + shareAltY + ")");
+                        taps[0] = 2;
+                        tapStep(shareAltX, shareAltY, "分享(备选)");
+                        n[0]++;
+                        h.postDelayed(this, 900);
+                        return;
+                    }
+                    if (shareAltTried && n[0] >= 20) {
+                        endShareAttempt("失败-备选也点过");
+                        log("分享失败：面板未出现（最右与备选都点过，每流程只重试一次，本次结束）");
+                        return;
+                    }
                     if (n[0] >= 60) {
-                        log("自动分享：等分享面板超时，放弃本次");
+                        endShareAttempt("失败-超时");
+                        log("分享失败：面板未出现，本次结束");
                         return;
                     }
                     if (n[0] % 8 == 0 && taps[0] < 2) {
@@ -6533,6 +6746,7 @@ private static volatile android.app.Activity sTopAct;
                     n[0]++;
                     h.postDelayed(this, 700);
                 } catch (Throwable t) {
+                    endShareAttempt("轮询异常");
                     log("自动分享：轮询异常 " + t);
                 }
             }
