@@ -5442,9 +5442,64 @@ private static void findDb(java.io.File dir, java.util.List<java.io.File> out, i
         }, "nb-claim").start();
     }
 
+    static String claimDayPath() {
+        try {
+            android.content.Context c = appContext();
+            if (c == null) {
+                return null;
+            }
+            return c.getFilesDir().getAbsolutePath() + "/claim-day.txt";
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static boolean claimDayDone(String day) {
+        try {
+            String path = claimDayPath();
+            if (path == null) {
+                return false;
+            }
+            java.io.File f = new java.io.File(path);
+            if (!f.exists()) {
+                return false;
+            }
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"));
+            try {
+                String line = r.readLine();
+                return line != null && day.equals(line.trim());
+            } finally {
+                r.close();
+            }
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    static void markClaimDay(String day) {
+        try {
+            String path = claimDayPath();
+            if (path == null) {
+                return;
+            }
+            java.io.FileOutputStream out = new java.io.FileOutputStream(path, false);
+            try {
+                out.write(day.getBytes("UTF-8"));
+            } finally {
+                out.close();
+            }
+        } catch (Throwable t) {
+        }
+    }
+
     static void claimShareTaskBody() {
         try {
             long nowMs = System.currentTimeMillis();
+            String day = new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(new java.util.Date());
+            if (claimDayDone(day)) {
+                vlog("自动领取：今天已经查过任务了，这次跳过");
+                return;
+            }
             if (nowMs - lastClaimAtMs < 15000L) {
                 vlog("自动领取：刚查过任务（15 秒内），这次跳过");
                 return;
@@ -5520,10 +5575,12 @@ private static void findDb(java.io.File dir, java.util.List<java.io.File> out, i
                     Resp c = httpH5("POST", URL_TASK_REWARD, "{\"taskId\":\"" + ids.get(i) + "\"}", auth);
                     int rc = respCode(c.body);
                     if (rc == 0) {
+                        markClaimDay(day);
                         log("自动领取：领奖成功 taskId=" + ids.get(i) + " ｜ " + clip(c.body, 200));
                         return;
                     }
                     if (rc == 43003) {
+                        markClaimDay(day);
                         log("自动领取：分享任务已完成（N币 自动发放/今天已领过，43003 属正常）");
                         return;
                     }
@@ -6663,7 +6720,6 @@ private static volatile android.app.Activity sTopAct;
                 h.postDelayed(new Runnable() {
                     public void run() {
                         log("自动领取：分享完成，走原生接口领奖");
-                        lastClaimAtMs = 0L;
                         claimShareTask();
                     }
                 }, 700);
