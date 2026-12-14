@@ -6884,7 +6884,7 @@ static String diagPost(String url, String body, String ctype) {
     }
 
     static final String MOD_PKG = "com.ninebotsign.lsp";
-    static final String MOD_VER = "4.0.5";
+    static final String MOD_VER = "4.1.0";
 
     /** 模块自己 apk 的 versionName：跟 AndroidManifest 同步，省得改了版本号又忘了改这里 */
     static String modVer() {
